@@ -14,8 +14,17 @@ env/
 # Experiment outputs
 runs/
 
-
+# Large simulation artifacts
+*.npy
+*.npz
 *.pt
+*.pth
+*.ckpt
+
+# Outputs
+outputs/
+results/
+checkpoints/
 
 # macOS
 .DS_Store
