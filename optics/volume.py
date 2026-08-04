@@ -21,7 +21,6 @@ class Volume(nn.Module):
         self,
         diameter,
         voxel_size,
-        wavelength,
         material="Fused Silica",
         optical_property="phase",
         device="cpu",
@@ -38,8 +37,6 @@ class Volume(nn.Module):
         self.radius = self.diameter / 2.0
 
         self.voxel_size = float(voxel_size)
-
-        self.wavelength = float(wavelength)
 
         self.material = material
 
@@ -157,6 +154,29 @@ class Volume(nn.Module):
         )
     
     # ------------------------------------------------------
+
+    @property
+    def entrance_coordinates(self):
+
+        coords = (
+            torch.arange(
+                self.grid_voxels,
+                dtype=self.dtype,
+                device=self.device,
+            )
+            - self.grid_voxels // 2
+        ) * self.voxel_size
+
+        X, Y = torch.meshgrid(
+            coords,
+            coords,
+            indexing="ij",
+        )
+
+        return X, Y
+
+    # ------------------------------------------------------
+
 
     def summary(self):
 

@@ -10,12 +10,12 @@ from optics.observation import intensity, resize_image, observe
 
 
 def performance_map(
-    E_in,
     delta_n_raw,
+    voxel_size,
+    illumination,
     volume,
     target,
-    wavelength,
-    voxel_size,
+    distance_before_volume,
     distances,
     image_shape
     ):
@@ -24,20 +24,22 @@ def performance_map(
 
     Parameters
     ----------
-    phase_raw : Tensor
+    delta_n_raw : Tensor
         Optimized phase volume.
 
-    E_in : Tensor
-        Input optical field.
+    voxel_size : float
+
+    illumination : Object
+        Illumination object
+
+    volume : Object
+        Volume object
 
     target : Tensor
         Target image.
 
-    wavelength : float
-
-    voxel_size : float
-
-    layer_spacing : float
+    distance_before_volume : float
+        Distance from illumination source to volume
 
     distances : iterable
         Screen distances (meters).
@@ -56,17 +58,17 @@ def performance_map(
 
     for distance in distances:
 
-        field = forward_model(
-            E_in=E_in,
+        total_intensity = forward_model(
             delta_n_raw=delta_n_raw,
-            volume=volume,
-            wavelength=wavelength,
             voxel_size=voxel_size,
-            screen_distance=distance,
+            illumination=illumination,
+            volume=volume,
+            distance_before_volume=distance_before_volume,
+            distance_after_volume=distance
         )
 
         intensity = observe(
-            field,
+            detector_irradiance=total_intensity,
             output_shape=image_shape
         )
 
@@ -107,7 +109,7 @@ def performance_map(
         # -------------------------------------
 
         output_voxel_size = (
-            wavelength
+            illumination.effective_wavelength
             * distance
             / (N * voxel_size)
         )

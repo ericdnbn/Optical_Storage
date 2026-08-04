@@ -2,28 +2,6 @@ import torch
 import torch.nn.functional as F
 
 
-def intensity(field):
-    """
-    Convert a complex optical field into normalized intensity.
-
-    Parameters
-    ----------
-    field : torch.Tensor
-        Complex optical field.
-
-    Returns
-    -------
-    torch.Tensor
-        Normalized intensity image.
-    """
-
-    image = torch.abs(field) ** 2
-
-    image = image / image.max()
-
-    return image
-
-
 def resize_image(image, output_shape):
     """
     Resize an intensity image to the requested resolution.
@@ -53,28 +31,34 @@ def resize_image(image, output_shape):
     return image.squeeze(0).squeeze(0)
 
 
-def observe(field, output_shape=None):
+def observe(
+    detector_irradiance,
+    output_shape=None,
+):
     """
-    Convert a propagated complex field into an observed image.
+    Simulate an observation sensor.
 
     Parameters
     ----------
-    field : complex tensor
+    detector_input : tensor
+        Optical intensity incident on the detector.
 
     output_shape : tuple or None
+        Detector resolution.
 
     Returns
     -------
     image : tensor
+        Detector image.
     """
 
-    image = intensity(field)
+    image = detector_irradiance
 
     if output_shape is not None:
 
         image = resize_image(
             image,
-            output_shape
+            output_shape,
         )
 
     return image

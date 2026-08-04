@@ -220,11 +220,10 @@ def phase_delay_from_refractive_index(grid_delta_n, grid_base_index, layer, wave
     return phase_delay
 
 def forward_model(
-    E_in,
     delta_n_raw,
-    volume,
-    wavelength,
     voxel_size,
+    illumination,
+    volume,
     distance_before_volume,
     distance_after_volume
 ):
@@ -233,27 +232,27 @@ def forward_model(
 
     Parameters
     ----------
-    E_in : complex tensor
-        Incoming optical field.
-
     delta_n_raw : tensor
         Trainable phase stack.
         Shape = (num_layers, N, N)
 
+    voxel_size : float
+        Simulation voxel size (meters)
+
+    illumination : object
+        Object storing illumination attributes 
+
     volume : object
-        Object storing the geometry of the volume    
+        Object storing volume attributes
 
     wavelength : float
         Optical wavelength (meters)
 
-    pixel_size : float
-        Simulation pixel size (meters)
+    distance_before_volume: float
+        Distance from the light source to the front edge of the volume
 
-    layer_spacing : float
-        Distance between adjacent phase layers (meters)
-
-    screen_distance : float
-        Distance from last layer to observation screen.
+    distance_after_volume : float
+        Distance from last layer to observation surface.
 
     Returns
     -------
@@ -261,57 +260,119 @@ def forward_model(
         Normalized projected intensity.
     """
 
-    N = volume.grid_voxels
+    # --------------------------------------------------
+    # Embed refractive index
+    # --------------------------------------------------
 
-    # Start with incoming illumination
-    field = propagate_air(
-                field=E_in,
-                distance=distance_before_volume,
-                wavelength=wavelength,
-                voxel_size=voxel_size,
+    grid_delta_n = embed_volume_in_grid(
+        volume,
+        delta_n_raw,
+    )
+
+    grid_base_index = embed_base_index_in_grid(
+        volume,
+    )
+
+    # --------------------------------------------------
+    # Generate illumination sources
+    # --------------------------------------------------
+
+    sources = illumination.generate_sources(volume)
+
+    total_intensity = None
+
+    # --------------------------------------------------
+    # Propagate each source independently
+    # --------------------------------------------------
+
+    for source in sources:
+
+        field = source["field"]
+
+        wavelength = source["wavelength"]
+
+        weight = source["weight"]
+
+        # -----------------------------
+        # Air before glass
+        # -----------------------------
+
+        field = propagate_air(
+            field=field,
+            distance=distance_before_volume,
+            wavelength=wavelength,
+            voxel_size=voxel_size,
+        )
+
+        # -----------------------------
+        # Air -> Glass interface
+        # -----------------------------
+
+        field = transmit_interface(
+            field,
+            1.0,
+            volume.base_index,
+        )
+
+        # -----------------------------
+        # Through volume
+        # -----------------------------
+
+        for layer in range(volume.grid_shape[0]):
+
+            phase_delay = phase_delay_from_refractive_index(
+                grid_delta_n,
+                grid_base_index,
+                layer,
+                wavelength,
+                voxel_size,
             )
-    
-    field = transmit_interface(
-                field,
-                n1=1.0,
-                n2=volume.base_index,
-            )
 
-    # Embed volume in the grid
-    grid_delta_n = embed_volume_in_grid(volume=volume, delta_n_raw=delta_n_raw)
+            field *= torch.exp(1j * phase_delay)
 
-    # Embed index in the grid
-    grid_base_index = embed_base_index_in_grid(volume=volume)
-
-    # Pass through every layer
-    for layer in range(volume.grid_shape[0]):
-
-        phase_delay = phase_delay_from_refractive_index(grid_delta_n=grid_delta_n, grid_base_index=grid_base_index, layer=layer, wavelength=wavelength, voxel_size=voxel_size)
-
-        #phase = phase * volume.mask[layer]
-
-        field = field * torch.exp(1j * phase_delay)
-
-        field = propagate_medium(
-                    field,
-                    distance=voxel_size,
-                    wavelength=wavelength,
-                    voxel_size=voxel_size,
-                    refractive_index=volume.base_index,
-                )
-
-    field = transmit_interface(
-                field,
-                n1=volume.base_index,
-                n2=1.0,
-            )
-    
-    # Final propagation to screen
-    field = propagate_air(
+            field = propagate_medium(
                 field=field,
-                distance=distance_after_volume,
+                distance=voxel_size,
                 wavelength=wavelength,
                 voxel_size=voxel_size,
+                refractive_index=volume.base_index,
             )
 
-    return field
+        # -----------------------------
+        # Glass -> Air interface
+        # -----------------------------
+
+        field = transmit_interface(
+            field,
+            volume.base_index,
+            1.0,
+        )
+
+        # -----------------------------
+        # Air after glass
+        # -----------------------------
+
+        field = propagate_air(
+            field=field,
+            distance=distance_after_volume,
+            wavelength=wavelength,
+            voxel_size=voxel_size,
+        )
+
+        intensity = torch.abs(field) ** 2
+
+        if total_intensity is None:
+
+            total_intensity = weight * intensity
+
+        else:
+
+            total_intensity += weight * intensity
+
+
+    total_intensity = total_intensity / total_intensity.max()
+    # --------------------------------------------------
+    # Return
+    # --------------------------------------------------
+
+    return total_intensity
