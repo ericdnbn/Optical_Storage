@@ -263,11 +263,18 @@ class Sunlight(Illumination):
 
         self.wavelengths = wavelengths
 
-        self.weights = (
-            weights
-            if weights is not None
-            else [1.0] * len(wavelengths)
-        )
+        if weights is None:
+            self.weights = torch.ones(
+                len(wavelengths),
+                dtype=dtype,
+                device=device
+            )
+        else:
+            self.weights = torch.as_tensor(
+                weights,
+                dtype=dtype,
+                device=device
+            )
 
         self.amplitude = amplitude
 
@@ -293,10 +300,14 @@ class Sunlight(Illumination):
     
         sources = []
 
+        num_angles = len(self.theta_x) * len(self.theta_y)
+
         for wavelength, weight in zip(
             self.wavelengths,
             self.weights,
         ):
+
+            source_weight = weight / num_angles
 
             for tx in self.theta_x:
 
@@ -317,7 +328,7 @@ class Sunlight(Illumination):
                         self.build_source(
                             field,
                             wavelength,
-                            weight,
+                            source_weight,
                         )
                     )
 

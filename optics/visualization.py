@@ -1,7 +1,7 @@
 import matplotlib.pyplot as plt
 import torch
 
-def plot_progress(epoch, loss, delta_n_raw, intensity, target, num_layers, sphere):
+def plot_progress(epoch, loss, delta_n_raw, image, target, num_layers, sphere):
     
     print(
         f"Epoch {epoch:4d} "
@@ -34,7 +34,7 @@ def plot_progress(epoch, loss, delta_n_raw, intensity, target, num_layers, spher
     ax[0].set_title(f"Delta N Layer {last}")
 
     ax[1].imshow(
-        intensity.detach(),
+        image.detach(),
         cmap="gray"
     )
     ax[1].set_title("Projected Image")

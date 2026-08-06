@@ -6,7 +6,7 @@ import torch
 
 from optics.propagation import forward_model
 from optics.loss import optics_mse, optics_cosine
-from optics.observation import intensity, resize_image, observe
+from optics.observation import resize_image, observe
 
 
 def performance_map(
@@ -15,7 +15,6 @@ def performance_map(
     illumination,
     volume,
     target,
-    distance_before_volume,
     distances,
     image_shape
     ):
@@ -38,9 +37,6 @@ def performance_map(
     target : Tensor
         Target image.
 
-    distance_before_volume : float
-        Distance from illumination source to volume
-
     distances : iterable
         Screen distances (meters).
 
@@ -58,27 +54,25 @@ def performance_map(
 
     for distance in distances:
 
-        total_intensity = forward_model(
-            delta_n_raw=delta_n_raw,
-            voxel_size=voxel_size,
-            illumination=illumination,
-            volume=volume,
-            distance_before_volume=distance_before_volume,
-            distance_after_volume=distance
-        )
-
-        intensity = observe(
-            detector_irradiance=total_intensity,
+        result = forward_model(delta_n_raw=delta_n_raw,
+                          voxel_size=voxel_size,
+                          illumination=illumination,
+                          volume=volume,                          
+                          distance_after_volume=distance
+                        )
+    
+        combined = observe(
+            detector_irradiance=result['combined'],
             output_shape=image_shape
         )
 
         mse = optics_mse(
-            intensity,
+            combined,
             target
         )
 
         cosine = optics_cosine(
-            intensity,
+            combined,
             target,
             dim=0
         )
@@ -87,11 +81,11 @@ def performance_map(
         # Relative brightness
         # -------------------------------------
 
-        peak = float(intensity.max())
+        peak = float(combined.max())
 
-        average = float(intensity.mean())
+        average = float(combined.mean())
 
-        total_power = float(intensity.sum())
+        total_power = float(combined.sum())
 
         # -------------------------------------
         # Physical image size

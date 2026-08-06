@@ -48,7 +48,7 @@ def log(
     epoch_history,
     final_metrics,
     delta_n_raw,
-    intensity,
+    image,
     target,
     optimizer,
     performance,
@@ -73,7 +73,7 @@ def log(
 
     delta_n_raw : Tensor
 
-    intensity : Tensor
+    image : Tensor
 
     target : Tensor
 
@@ -131,7 +131,7 @@ def log(
     )
 
     torch.save(
-        intensity.detach().cpu(),
+        image.detach().cpu(),
         run_path / "projection.pt"
     )
 

@@ -207,9 +207,13 @@ def embed_base_index_in_grid(volume):
     return grid_base_index
 
 
-def phase_delay_from_refractive_index(grid_delta_n, grid_base_index, layer, wavelength, voxel_size):
+def phase_delay_from_refractive_index(grid_delta_n, layer, wavelength, voxel_size):
+
+#def phase_delay_from_refractive_index(grid_delta_n, grid_base_index, layer, wavelength, voxel_size):
     
-    refractive_index = (grid_base_index[layer] + grid_delta_n[layer])
+    #refractive_index = (grid_base_index[layer] + grid_delta_n[layer])
+
+    refractive_index = grid_delta_n[layer]
 
     phase_delay = (
         2
@@ -224,7 +228,6 @@ def forward_model(
     voxel_size,
     illumination,
     volume,
-    distance_before_volume,
     distance_after_volume
 ):
     """
@@ -248,8 +251,6 @@ def forward_model(
     wavelength : float
         Optical wavelength (meters)
 
-    distance_before_volume: float
-        Distance from the light source to the front edge of the volume
 
     distance_after_volume : float
         Distance from last layer to observation surface.
@@ -269,15 +270,19 @@ def forward_model(
         delta_n_raw,
     )
 
-    grid_base_index = embed_base_index_in_grid(
-        volume,
-    )
+    #grid_base_index = embed_base_index_in_grid(
+    #    volume,
+    #)
 
     # --------------------------------------------------
     # Generate illumination sources
     # --------------------------------------------------
 
     sources = illumination.generate_sources(volume)
+
+    images = []
+
+    weights = []
 
     total_intensity = None
 
@@ -293,16 +298,6 @@ def forward_model(
 
         weight = source["weight"]
 
-        # -----------------------------
-        # Air before glass
-        # -----------------------------
-
-        field = propagate_air(
-            field=field,
-            distance=distance_before_volume,
-            wavelength=wavelength,
-            voxel_size=voxel_size,
-        )
 
         # -----------------------------
         # Air -> Glass interface
@@ -322,7 +317,7 @@ def forward_model(
 
             phase_delay = phase_delay_from_refractive_index(
                 grid_delta_n,
-                grid_base_index,
+                #grid_base_index,
                 layer,
                 wavelength,
                 voxel_size,
@@ -361,6 +356,10 @@ def forward_model(
 
         intensity = torch.abs(field) ** 2
 
+        images.append(intensity)
+
+        weights.append(weight)
+
         if total_intensity is None:
 
             total_intensity = weight * intensity
@@ -375,4 +374,8 @@ def forward_model(
     # Return
     # --------------------------------------------------
 
-    return total_intensity
+    return {
+        "images": images,
+        "combined": total_intensity,
+        "weights": weights
+    }
