@@ -252,10 +252,12 @@ class Sunlight(Illumination):
     def __init__(
         self,
         wavelengths,
-        weights=None,
+        wavelength_weights=None,
         amplitude=1.0,
         divergence=0.00465,
         angular_samples=3,
+        angle_weights=None,
+        angles_deg=None,
         device="cpu",
         dtype=torch.float64,
     ):
@@ -263,29 +265,77 @@ class Sunlight(Illumination):
 
         self.wavelengths = wavelengths
 
-        if weights is None:
-            self.weights = torch.ones(
+        if wavelength_weights is None:
+            self.wavelength_weights = torch.ones(
                 len(wavelengths),
                 dtype=dtype,
                 device=device
             )
         else:
-            self.weights = torch.as_tensor(
-                weights,
+            self.wavelength_weights = torch.as_tensor(
+                wavelength_weights,
                 dtype=dtype,
                 device=device
             )
+        
+        self.wavelength_weights /= self.wavelength_weights.sum()
 
         self.amplitude = amplitude
 
-        angles = torch.linspace(
-            -divergence,
-            divergence,
-            angular_samples,
-        )
+        # --------------------------------------------------
+        # Angular samples
+        # --------------------------------------------------
+
+        if angles_deg is not None:
+
+            # Explicit angle values supplied in degrees
+            angles = torch.as_tensor(
+                angles_deg,
+                dtype=dtype,
+                device=device,
+            )
+
+            angles = torch.deg2rad(angles)
+
+        else:
+
+            # Original behavior:
+            # generate evenly spaced angles from
+            # -divergence to +divergence
+
+            conv_divergence = torch.deg2rad(
+                torch.tensor(
+                    divergence,
+                    dtype=dtype,
+                    device=device
+                )
+            )
+
+            angles = torch.linspace(
+                -conv_divergence,
+                conv_divergence,
+                angular_samples,
+                device=device,
+                dtype=dtype,
+            )
 
         self.theta_x = angles
         self.theta_y = angles
+
+        if angle_weights is None:
+            self.angle_weights = torch.ones(
+                angular_samples,
+                dtype=dtype,
+                device=device,
+            )
+        else:
+            self.angle_weights = torch.as_tensor(
+                angle_weights,
+                dtype=dtype,
+                device=device,
+            )
+
+        self.angle_weights /= self.angle_weights.sum()
 
         self.device = device
 
@@ -293,8 +343,8 @@ class Sunlight(Illumination):
     
     @property
     def effective_wavelength(self):
-        weights = self.weights / self.weights.sum()
-        return torch.sum(weights * self.wavelengths)
+        wavelength_weights = self.wavelength_weights / self.wavelength_weights.sum()
+        return torch.sum(wavelength_weights * self.wavelengths)
 
     def generate_sources(self, volume):
     
@@ -302,16 +352,14 @@ class Sunlight(Illumination):
 
         num_angles = len(self.theta_x) * len(self.theta_y)
 
-        for wavelength, weight in zip(
+        for wavelength, wavelength_weight in zip(
             self.wavelengths,
-            self.weights,
+            self.wavelength_weights,
         ):
 
-            source_weight = weight / num_angles
+            for ix, tx in enumerate(self.theta_x):
 
-            for tx in self.theta_x:
-
-                for ty in self.theta_y:
+                for iy, ty in enumerate(self.theta_y):
 
                     beam = CollimatedBeam(
                         wavelength=wavelength,
@@ -323,6 +371,12 @@ class Sunlight(Illumination):
                     )
 
                     field = beam.generate_sources(volume)[0]["field"]
+
+                    source_weight = (
+                        wavelength_weight
+                        * self.angle_weights[ix]
+                        * self.angle_weights[iy]
+                    )
 
                     sources.extend(
                         self.build_source(

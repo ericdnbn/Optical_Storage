@@ -49,7 +49,7 @@ def optics_total_variation(delta_n, volume):
         Scalar TV penalty.
     """
 
-    mask = volume.object_mask
+    mask = volume.object_mask.bool()
 
     # ----------------------------
     # z-direction
