@@ -369,7 +369,7 @@ def forward_model(
             total_intensity += weight * intensity
 
 
-    total_intensity = total_intensity / total_intensity.max()
+    #total_intensity = total_intensity / total_intensity.max()
     # --------------------------------------------------
     # Return
     # --------------------------------------------------

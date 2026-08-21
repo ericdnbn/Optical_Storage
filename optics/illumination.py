@@ -12,13 +12,13 @@ class Illumination(nn.Module):
 
     def __init__(
         self,
-        amplitude=1.0,
+        irradiance=1.0,
         device="cpu",
         dtype=torch.float64,
     ):
         super().__init__()
 
-        self.amplitude = amplitude
+        self.irradiance = irradiance
         self.device = device
         self.dtype = dtype
 
@@ -53,13 +53,13 @@ class PlaneWave(Illumination):
     def __init__(
         self,
         wavelength,
-        amplitude=1.0,
+        irradiance=1.0,
         device="cpu",
         dtype=torch.float64,
     ):
 
         super().__init__(
-            amplitude,
+            irradiance,
             device,
             dtype,
         )
@@ -72,9 +72,17 @@ class PlaneWave(Illumination):
 
     def generate_sources(self, volume):
         
+        amplitude = torch.sqrt(
+            torch.as_tensor(
+                self.irradiance,
+                dtype=self.dtype,
+                device=self.device,
+            )
+        )
+
         field = torch.full(
             (volume.grid_voxels, volume.grid_voxels),
-            self.amplitude,
+            amplitude,
             dtype=torch.complex128,
             device=self.device,
         )
@@ -92,12 +100,12 @@ class GaussianBeam(Illumination):
         self,
         wavelength,
         beam_waist,
-        amplitude=1.0,
+        irradiance=1.0,
         device="cpu",
         dtype=torch.float64,
     ):
         super().__init__(
-            amplitude,
+            irradiance,
             device,
             dtype,
         )
@@ -138,12 +146,12 @@ class PointSource(Illumination):
         self,
         wavelength,
         distance,
-        amplitude=1.0,
+        irradiance=1.0,
         device="cpu",
         dtype=torch.float64,
     ):
         super().__init__(
-            amplitude,
+            irradiance,
             device,
             dtype,
         )
@@ -189,14 +197,14 @@ class CollimatedBeam(Illumination):
     def __init__(
         self,
         wavelength,
-        amplitude=1.0,
+        irradiance=1.0,
         theta_x=0.0,
         theta_y=0.0,
         device="cpu",
         dtype=torch.float64,
     ):
         super().__init__(
-            amplitude,
+            irradiance,
             device,
             dtype,
         )
@@ -229,7 +237,15 @@ class CollimatedBeam(Illumination):
             )
         )
 
-        field = self.amplitude * torch.exp(1j * phase)
+        amplitude = torch.sqrt(
+            torch.as_tensor(
+                self.irradiance,
+                dtype=self.dtype,
+                device=self.device,
+            )
+        )
+
+        field = amplitude * torch.exp(1j * phase)
 
         return self.build_source(
             field,
@@ -253,7 +269,7 @@ class Sunlight(Illumination):
         self,
         wavelengths,
         wavelength_weights=None,
-        amplitude=1.0,
+        irradiance=120.0,
         divergence=0.00465,
         angular_samples=3,
         angle_weights=None,
@@ -261,7 +277,11 @@ class Sunlight(Illumination):
         device="cpu",
         dtype=torch.float64,
     ):
-        super().__init__()
+        super().__init__(
+            irradiance=irradiance,
+            device=device,
+            dtype=dtype
+        )
 
         self.wavelengths = wavelengths
 
@@ -280,7 +300,6 @@ class Sunlight(Illumination):
         
         self.wavelength_weights /= self.wavelength_weights.sum()
 
-        self.amplitude = amplitude
 
         # --------------------------------------------------
         # Angular samples
@@ -324,7 +343,7 @@ class Sunlight(Illumination):
 
         if angle_weights is None:
             self.angle_weights = torch.ones(
-                angular_samples,
+                len(angles),
                 dtype=dtype,
                 device=device,
             )
@@ -350,8 +369,6 @@ class Sunlight(Illumination):
     
         sources = []
 
-        num_angles = len(self.theta_x) * len(self.theta_y)
-
         for wavelength, wavelength_weight in zip(
             self.wavelengths,
             self.wavelength_weights,
@@ -365,7 +382,7 @@ class Sunlight(Illumination):
                         wavelength=wavelength,
                         theta_x=tx,
                         theta_y=ty,
-                        amplitude=self.amplitude,
+                        irradiance=self.irradiance,
                         device=self.device,
                         dtype=self.dtype,
                     )
