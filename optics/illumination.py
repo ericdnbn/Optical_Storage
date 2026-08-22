@@ -255,152 +255,205 @@ class CollimatedBeam(Illumination):
 
 
 class Sunlight(Illumination):
-    
     """
-    Approximate sunlight using multiple wavelengths
-    and multiple incident angles.
+    Direct sunlight represented by QMC samples drawn from a
+    SolarSampler.
 
-    The forward model will iterate over every
-    wavelength-angle combination and average the
-    resulting intensities.
+    Samples wavelength and position on the solar disk directly
+    from the physical solar distribution.
+
+    Each source therefore has equal weight:
+
+        weight = 1 / num_samples
     """
 
     def __init__(
         self,
-        wavelengths,
-        wavelength_weights=None,
-        irradiance=120.0,
-        divergence=0.00465,
-        angular_samples=3,
-        angle_weights=None,
-        angles_deg=None,
+        solar_sampler,
+        irradiance=None,
         device="cpu",
         dtype=torch.float64,
     ):
+        if irradiance is None:
+            irradiance = float(
+                solar_sampler.band_irradiance_w_m2.item()
+            )
+
         super().__init__(
             irradiance=irradiance,
             device=device,
-            dtype=dtype
+            dtype=dtype,
         )
 
-        self.wavelengths = wavelengths
+        self.solar_sampler = solar_sampler
 
-        if wavelength_weights is None:
-            self.wavelength_weights = torch.ones(
-                len(wavelengths),
-                dtype=dtype,
-                device=device
+        self._cached_samples = None
+
+    def sample(
+        self,
+        num_samples,
+        resample=True,
+    ):
+        """
+        Return wavelength and angular samples.
+
+        Parameters
+        ----------
+        num_samples : int
+            Number of QMC sunlight samples.
+
+        resample : bool
+            True:
+                Draw new points from the advancing Sobol sequence.
+
+            False:
+                Reuse the currently cached samples if compatible.
+
+        Returns
+        -------
+        wavelengths : tensor, shape [S]
+            Wavelengths in meters.
+
+        theta_x : tensor, shape [S]
+            Incident x angles in radians.
+
+        theta_y : tensor, shape [S]
+            Incident y angles in radians.
+
+        weights : tensor, shape [S]
+            Equal QMC weights summing to 1.
+        """
+
+        if num_samples <= 0:
+            raise ValueError(
+                "num_samples must be greater than zero."
             )
-        else:
-            self.wavelength_weights = torch.as_tensor(
-                wavelength_weights,
-                dtype=dtype,
-                device=device
-            )
-        
-        self.wavelength_weights /= self.wavelength_weights.sum()
 
+        need_new_samples = (
+            resample
+            or self._cached_samples is None
+            or len(self._cached_samples[0]) != num_samples
+        )
 
-        # --------------------------------------------------
-        # Angular samples
-        # --------------------------------------------------
+        if need_new_samples:
 
-        if angles_deg is not None:
-
-            # Explicit angle values supplied in degrees
-            angles = torch.as_tensor(
-                angles_deg,
-                dtype=dtype,
-                device=device,
-            )
-
-            angles = torch.deg2rad(angles)
-
-        else:
-
-            # Original behavior:
-            # generate evenly spaced angles from
-            # -divergence to +divergence
-
-            conv_divergence = torch.deg2rad(
-                torch.tensor(
-                    divergence,
-                    dtype=dtype,
-                    device=device
+            wavelengths, theta_x, theta_y = (
+                self.solar_sampler.sample(
+                    num_samples
                 )
             )
 
-            angles = torch.linspace(
-                -conv_divergence,
-                conv_divergence,
-                angular_samples,
-                device=device,
-                dtype=dtype,
+            self._cached_samples = (
+                wavelengths,
+                theta_x,
+                theta_y,
             )
 
-        self.theta_x = angles
-        self.theta_y = angles
-
-        if angle_weights is None:
-            self.angle_weights = torch.ones(
-                len(angles),
-                dtype=dtype,
-                device=device,
-            )
         else:
-            self.angle_weights = torch.as_tensor(
-                angle_weights,
-                dtype=dtype,
-                device=device,
+
+            wavelengths, theta_x, theta_y = (
+                self._cached_samples
             )
 
-        self.angle_weights /= self.angle_weights.sum()
+        weights = torch.full(
+            (num_samples,),
+            1.0 / num_samples,
+            dtype=self.dtype,
+            device=self.device,
+        )
 
-        self.device = device
+        return (
+            wavelengths,
+            theta_x,
+            theta_y,
+            weights,
+        )
 
-        self.dtype = dtype
-    
-    @property
-    def effective_wavelength(self):
-        wavelength_weights = self.wavelength_weights / self.wavelength_weights.sum()
-        return torch.sum(wavelength_weights * self.wavelengths)
+    def generate_fields(
+        self,
+        volume,
+        wavelengths,
+        theta_x,
+        theta_y,
+    ):
+        """
+        Generate a batch of collimated solar fields.
 
-    def generate_sources(self, volume):
-    
-        sources = []
+        Parameters
+        ----------
+        wavelengths : tensor [B]
+        theta_x : tensor [B]
+        theta_y : tensor [B]
 
-        for wavelength, wavelength_weight in zip(
-            self.wavelengths,
-            self.wavelength_weights,
-        ):
+        Returns
+        -------
+        fields : complex tensor [B, N, N]
+        """
 
-            for ix, tx in enumerate(self.theta_x):
+        X, Y = volume.entrance_coordinates
 
-                for iy, ty in enumerate(self.theta_y):
+        X = X.to(
+            device=self.device,
+            dtype=self.dtype,
+        )
 
-                    beam = CollimatedBeam(
-                        wavelength=wavelength,
-                        theta_x=tx,
-                        theta_y=ty,
-                        irradiance=self.irradiance,
-                        device=self.device,
-                        dtype=self.dtype,
-                    )
+        Y = Y.to(
+            device=self.device,
+            dtype=self.dtype,
+        )
 
-                    field = beam.generate_sources(volume)[0]["field"]
+        # --------------------------------------------------
+        # Add spatial dimensions for broadcasting
+        #
+        # wavelength:
+        #     [B] -> [B, 1, 1]
+        #
+        # coordinates:
+        #     [N, N] -> broadcast against B
+        # --------------------------------------------------
 
-                    source_weight = (
-                        wavelength_weight
-                        * self.angle_weights[ix]
-                        * self.angle_weights[iy]
-                    )
+        wavelength_batch = wavelengths[:, None, None]
 
-                    sources.extend(
-                        self.build_source(
-                            field,
-                            wavelength,
-                            source_weight,
-                        )
-                    )
+        theta_x_batch = theta_x[:, None, None]
+        theta_y_batch = theta_y[:, None, None]
 
-        return sources
+        k = (
+            2.0
+            * torch.pi
+            / wavelength_batch
+        )
+
+        phase = (
+            k
+            * (
+                X[None, :, :]
+                * torch.sin(theta_x_batch)
+                +
+                Y[None, :, :]
+                * torch.sin(theta_y_batch)
+            )
+        )
+
+        # --------------------------------------------------
+        # Scalar-field convention:
+        #
+        #     |field|² = irradiance [W/m²]
+        # --------------------------------------------------
+
+        amplitude = torch.sqrt(
+            torch.as_tensor(
+                self.irradiance,
+                dtype=self.dtype,
+                device=self.device,
+            )
+        )
+
+        fields = (
+            amplitude
+            * torch.exp(1j * phase)
+        )
+
+        return fields
+
+    def clear_cache(self):
+        self._cached_samples = None

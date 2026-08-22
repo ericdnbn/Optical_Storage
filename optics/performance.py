@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from optics.propagation import forward_model
+from optics.propagation import forward_model, forward_model_batch
 from optics.loss import optics_mse, optics_cosine
 from optics.observation import resize_image, observe
 
@@ -16,8 +16,10 @@ def performance_map(
     volume,
     target,
     distances,
-    image_shape
-    ):
+    image_shape,
+    num_samples,
+    batch_size,
+):
     """
     Evaluate a trained phase volume over multiple projection distances.
 
@@ -40,8 +42,11 @@ def performance_map(
     distances : iterable
         Screen distances (meters).
 
-    output_path : Path or None
-        Optional json output file.
+    image_shape : 
+
+    num_samples :
+
+    batch_size :
 
     Returns
     -------
@@ -54,12 +59,22 @@ def performance_map(
 
     for distance in distances:
 
-        result = forward_model(delta_n_raw=delta_n_raw,
-                          voxel_size=voxel_size,
-                          illumination=illumination,
-                          volume=volume,                          
-                          distance_after_volume=distance
-                        )
+        result = forward_model_batch(
+            delta_n_raw=delta_n_raw,
+            voxel_size=voxel_size,
+            illumination=illumination,
+            volume=volume,
+            distance_after_volume=distance,
+
+            num_samples=num_samples,
+            batch_size=batch_size,
+
+            # Critical:
+            # same 8192 samples for every distance
+            resample=False,
+
+            use_checkpoint=False,
+        )
     
         combined = observe(
             detector_irradiance=result['combined'],
