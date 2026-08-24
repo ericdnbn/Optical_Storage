@@ -594,14 +594,9 @@ class SolarSampler:
         cdf,
         values,
     ):
-        """
-        Transform uniform values u in [0, 1] into samples
-        from a distribution represented by a numerical CDF.
-        """
-
-        # --------------------------------------------------
-        # Find enclosing CDF interval
-        # --------------------------------------------------
+        u = u.contiguous()
+        cdf = cdf.contiguous()
+        values = values.contiguous()
 
         indices = torch.searchsorted(
             cdf,
@@ -629,7 +624,6 @@ class SolarSampler:
             - cdf_lower
         )
 
-        # Protect against locally flat CDF sections.
         denominator = torch.clamp(
             denominator,
             min=torch.finfo(self.dtype).eps,

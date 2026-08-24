@@ -4,12 +4,13 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from optics.propagation import forward_model, forward_model_batch
+from optics.obsolete_propagation import forward_model, forward_model_batch
 from optics.loss import optics_mse, optics_cosine
 from optics.observation import resize_image, observe
 
 
 def performance_map(
+    solver,
     delta_n_raw,
     voxel_size,
     illumination,
@@ -25,6 +26,9 @@ def performance_map(
 
     Parameters
     ----------
+    solver : Object
+        Object that owns forward propagation
+
     delta_n_raw : Tensor
         Optimized phase volume.
 
@@ -59,7 +63,7 @@ def performance_map(
 
     for distance in distances:
 
-        result = forward_model_batch(
+        result = solver.forward(
             delta_n_raw=delta_n_raw,
             voxel_size=voxel_size,
             illumination=illumination,
