@@ -12,13 +12,13 @@ def load_astm_g173(
         skiprows=1,
     )
 
-    wavelengths_nm = torch.as_tensor(
+    wavelengths_nm = torch.tensor(
         df["Wvlgth nm"].to_numpy(),
         dtype=dtype,
         device=device,
     )
 
-    spectral_irradiance = torch.as_tensor(
+    spectral_irradiance = torch.tensor(
         df["Direct+circumsolar W*m-2*nm-1"].to_numpy(),
         dtype=dtype,
         device=device,

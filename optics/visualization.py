@@ -131,3 +131,61 @@ def plot_epoch_metrics(epoch_history, save_path=None, show=True):
 
         plt.show()
 
+
+
+
+def plot_inverse_design_progress(epoch, image, target, physical_delta_n,
+                                 epoch_history=None, baseline_mse=None,
+                                 max_delta_n=None, save_path=None, show=True):
+    """Plot detector irradiance and *physical* manufactured index modulation.
+
+    Does not apply manufacturing transforms or compute physical metrics.
+    Image and target are compared on one common W/m² scale.
+    """
+    import numpy as np
+
+    def array(tensor):
+        return tensor.detach().float().cpu().numpy() if isinstance(tensor, torch.Tensor) else np.asarray(tensor)
+
+    im, tg, dn = array(image), array(target), array(physical_delta_n)
+    if im.shape != tg.shape:
+        raise ValueError(f"Image {im.shape} and target {tg.shape} shapes differ")
+    if dn.ndim != 3:
+        raise ValueError("physical_delta_n must have shape [z, y, x]")
+    vmax = max(float(np.nanmax(im)), float(np.nanmax(tg)), 1e-12)
+    dn_max = float(max_delta_n) if max_delta_n is not None else max(float(np.nanmax(dn)), 1e-12)
+    fig, ax = plt.subplots(2, 3, figsize=(15, 9), constrained_layout=True)
+    m = ax[0, 0].imshow(tg, cmap="inferno", vmin=0, vmax=vmax)
+    ax[0, 0].set_title("Target irradiance [W/m²]")
+    ax[0, 1].imshow(im, cmap="inferno", vmin=0, vmax=vmax)
+    ax[0, 1].set_title("Predicted irradiance [W/m²]")
+    fig.colorbar(m, ax=ax[0, :2], shrink=0.75)
+    err = im - tg
+    bound = max(float(np.nanmax(np.abs(err))), 1e-12)
+    e = ax[0, 2].imshow(err, cmap="coolwarm", vmin=-bound, vmax=bound)
+    ax[0, 2].set_title("Prediction − target [W/m²]")
+    fig.colorbar(e, ax=ax[0, 2], shrink=0.75)
+    z, y, x = (s // 2 for s in dn.shape)
+    d = ax[1, 0].imshow(dn[z], cmap="viridis", vmin=0, vmax=dn_max)
+    ax[1, 0].set_title("Physical Δn: central XY")
+    ax[1, 1].imshow(dn[:, y, :], cmap="viridis", vmin=0, vmax=dn_max)
+    ax[1, 1].set_title("Physical Δn: central XZ")
+    fig.colorbar(d, ax=ax[1, :2], shrink=0.75)
+    if epoch_history:
+        ax[1, 2].plot([row["epoch"] for row in epoch_history],
+                      [row["mse"] for row in epoch_history], label="Training MSE")
+    if baseline_mse is not None:
+        ax[1, 2].axhline(float(baseline_mse), ls="--", color="gray", label="Baseline MSE")
+    ax[1, 2].set_title("Physical MSE [(W/m²)²]")
+    ax[1, 2].set_xlabel("Epoch")
+    ax[1, 2].legend(loc="best")
+    fig.suptitle(f"Epoch {epoch} | max Δn={np.nanmax(dn):.5g} | std Δn={np.nanstd(dn):.5g}")
+    if save_path is not None:
+        from pathlib import Path
+        path = Path(save_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(path, dpi=140, bbox_inches="tight")
+    if show:
+        plt.show()
+    plt.close(fig)
+    return fig

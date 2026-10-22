@@ -1,5 +1,47 @@
 import torch
 import torch.nn as nn
+import math
+
+def plane_wave_fields(volume, wavelengths, theta_x, theta_y, irradiance):
+    """Shared scalar incident field, |E|^2 = irradiance (W/m^2).
+
+    Angles are in radians; transverse direction cosines are sin(theta_x/y).
+    This is the scalar convention used by SplitStepSolver, not SI electric
+    field amplitude or Meep current-source amplitude.
+    """
+    X, Y = volume.entrance_coordinates
+    X = X.to(device=volume.device, dtype=volume.dtype)
+    Y = Y.to(device=volume.device, dtype=volume.dtype)
+    wl = torch.as_tensor(wavelengths, dtype=volume.dtype, device=volume.device).reshape(-1, 1, 1)
+    tx = torch.as_tensor(theta_x, dtype=volume.dtype, device=volume.device).reshape(-1, 1, 1)
+    ty = torch.as_tensor(theta_y, dtype=volume.dtype, device=volume.device).reshape(-1, 1, 1)
+    if bool(torch.any(torch.sin(tx)**2 + torch.sin(ty)**2 >= 1)):
+        raise ValueError("Incident direction must have a positive real z component")
+    amp = torch.sqrt(torch.as_tensor(irradiance, dtype=volume.dtype, device=volume.device))
+    if bool(torch.any(amp < 0)) or not bool(torch.isfinite(amp).all()):
+        raise ValueError("Irradiance must be finite and nonnegative")
+    return amp * torch.exp(1j * (2 * torch.pi / wl) * (X[None] * torch.sin(tx) + Y[None] * torch.sin(ty)))
+
+
+class PlaneWaveSpecification:
+    """Solver-independent monochromatic plane wave parameters.
+
+    polarization: 's', 'p', 'x', 'y', or 'unpolarized'. Scalar split-step
+    ignores polarization; Maxwell uses it to choose vector excitations.
+    """
+    def __init__(self, wavelength, theta_x=0.0, theta_y=0.0,
+                 irradiance=1.0, polarization="unpolarized"):
+        self.wavelength = float(wavelength)
+        self.theta_x = float(theta_x)
+        self.theta_y = float(theta_y)
+        self.irradiance = float(irradiance)
+        self.polarization = str(polarization).lower()
+        if self.wavelength <= 0 or self.irradiance < 0:
+            raise ValueError("Wavelength must be positive and irradiance nonnegative")
+        if self.polarization not in ("s", "p", "x", "y", "unpolarized"):
+            raise ValueError("Unsupported polarization")
+        if torch.sin(torch.tensor(self.theta_x))**2 + torch.sin(torch.tensor(self.theta_y))**2 >= 1:
+            raise ValueError("Nonpropagating incident direction")
 
 
 class Illumination(nn.Module):
@@ -19,6 +61,7 @@ class Illumination(nn.Module):
         super().__init__()
 
         self.irradiance = irradiance
+        self.polarization = "unpolarized"
         self.device = device
         self.dtype = dtype
 
@@ -44,54 +87,47 @@ class Illumination(nn.Module):
 
 
 
-class PlaneWave(Illumination):
-    
-    """
-    Uniform plane wave propagating along +z.
-    """
+class SingleBeamIllumination(Illumination):
+    """One deterministic plane wave for both split-step and Maxwell solvers."""
 
-    def __init__(
-        self,
-        wavelength,
-        irradiance=1.0,
-        device="cpu",
-        dtype=torch.float64,
-    ):
-
-        super().__init__(
-            irradiance,
-            device,
-            dtype,
-        )
-
-        self.wavelength = wavelength
+    def __init__(self, wavelength, theta_x=0.0, theta_y=0.0,
+                 irradiance=1.0, device="cpu", dtype=torch.float64,
+                 polarization="unpolarized"):
+        super().__init__(irradiance=irradiance, device=device, dtype=dtype)
+        spec = PlaneWaveSpecification(wavelength, theta_x, theta_y, irradiance, polarization)
+        self.wavelength = torch.as_tensor(spec.wavelength, dtype=dtype, device=device)
+        self.theta_x = torch.as_tensor(spec.theta_x, dtype=dtype, device=device)
+        self.theta_y = torch.as_tensor(spec.theta_y, dtype=dtype, device=device)
+        self.polarization = spec.polarization
 
     @property
     def effective_wavelength(self):
-        return self.wavelength
+        return float(self.wavelength)
+
+    def sample(self, num_samples, resample=True):
+        if num_samples != 1:
+            raise ValueError("SingleBeamIllumination supports num_samples=1 only")
+        return (self.wavelength.reshape(1), self.theta_x.reshape(1),
+                self.theta_y.reshape(1),
+                torch.ones(1, dtype=self.dtype, device=self.device))
+
+    def generate_fields(self, volume, wavelengths, theta_x, theta_y):
+        return plane_wave_fields(volume, wavelengths, theta_x, theta_y, self.irradiance)
 
     def generate_sources(self, volume):
-        
-        amplitude = torch.sqrt(
-            torch.as_tensor(
-                self.irradiance,
-                dtype=self.dtype,
-                device=self.device,
-            )
-        )
+        wl, tx, ty, _ = self.sample(1)
+        return self.build_source(self.generate_fields(volume, wl, tx, ty)[0], float(wl[0]))
 
-        field = torch.full(
-            (volume.grid_voxels, volume.grid_voxels),
-            amplitude,
-            dtype=torch.complex128,
-            device=self.device,
-        )
+    def clear_cache(self):
+        pass
 
-        return self.build_source(
-            field,
-            self.wavelength
-        )
-    
+
+class PlaneWave(SingleBeamIllumination):
+    """Backward-compatible normal-incidence plane wave."""
+    def __init__(self, wavelength, irradiance=1.0, device="cpu", dtype=torch.float64,
+                 polarization="unpolarized"):
+        super().__init__(wavelength, irradiance=irradiance, device=device,
+                         dtype=dtype, polarization=polarization)
 
 
 class GaussianBeam(Illumination):
@@ -125,7 +161,7 @@ class GaussianBeam(Illumination):
         r2 = X**2 + Y**2
 
         amplitude = (
-            self.amplitude
+            torch.sqrt(torch.as_tensor(self.irradiance, dtype=self.dtype, device=self.device))
             * torch.exp(
                 -r2 / self.beam_waist**2
             )
@@ -181,8 +217,8 @@ class PointSource(Illumination):
         )
 
         field = (
-            self.amplitude
-            * torch.exp(1j * k * R)
+            torch.sqrt(torch.as_tensor(self.irradiance, dtype=self.dtype, device=self.device))
+            * self.distance * torch.exp(1j * k * R)
             / R
         )
 
@@ -190,68 +226,117 @@ class PointSource(Illumination):
             field,
             self.wavelength
         )
-    
 
-class CollimatedBeam(Illumination):
-    
+
+class FiniteGaussianLaser:
+    """
+    One normally incident, coherent finite Gaussian beam
+    compatible with SplitStepSolver.
+    """
+
     def __init__(
         self,
-        wavelength,
-        irradiance=1.0,
-        theta_x=0.0,
-        theta_y=0.0,
-        device="cpu",
-        dtype=torch.float64,
+        wavelength_m,
+        waist_m,
+        peak_irradiance_w_m2,
+        device,
+        dtype,
     ):
-        super().__init__(
-            irradiance,
-            device,
-            dtype,
+        self.wavelength = torch.tensor(
+            wavelength_m,
+            device=device,
+            dtype=dtype,
         )
 
-        self.wavelength = wavelength
+        self.waist_m = float(waist_m)
+        self.irradiance = float(peak_irradiance_w_m2)
 
-        self.theta_x = theta_x
-        self.theta_y = theta_y
+        self.device = device
+        self.dtype = dtype
 
-    @property
-    def effective_wavelength(self):
-        return self.wavelength
+    def sample(self, num_samples, resample=True):
+        if num_samples != 1:
+            raise ValueError(
+                "FiniteGaussianLaser has exactly one "
+                "coherent sample"
+            )
 
-    def generate_sources(self, volume):
+        zero = torch.zeros(
+            1,
+            device=self.device,
+            dtype=self.dtype,
+        )
+
+        return (
+            self.wavelength.reshape(1),
+            zero,
+            zero,
+            torch.ones(
+                1,
+                device=self.device,
+                dtype=self.dtype,
+            ),
+        )
+
+    def generate_fields(
+        self,
+        volume,
+        wavelengths,
+        theta_x,
+        theta_y,
+    ):
+        if not torch.allclose(
+            theta_x, torch.zeros_like(theta_x)
+        ):
+            raise ValueError(
+                "Only normal incidence is implemented"
+            )
+
+        if not torch.allclose(
+            theta_y, torch.zeros_like(theta_y)
+        ):
+            raise ValueError(
+                "Only normal incidence is implemented"
+            )
 
         X, Y = volume.entrance_coordinates
 
-        k = (
-            2
-            * torch.pi
-            / self.wavelength
+        X = X.to(
+            device=self.device,
+            dtype=self.dtype,
         )
 
+        Y = Y.to(
+            device=self.device,
+            dtype=self.dtype,
+        )
 
-        phase = (
-            k
-            * (
-                X * torch.sin(self.theta_x)
-                + Y * torch.sin(self.theta_y)
+        amplitude = (
+            math.sqrt(self.irradiance)
+            * torch.exp(
+                -(X.square() + Y.square())
+                / self.waist_m**2
             )
         )
 
-        amplitude = torch.sqrt(
-            torch.as_tensor(
-                self.irradiance,
-                dtype=self.dtype,
-                device=self.device,
-            )
+        return (
+            amplitude.to(torch.complex128)
+            .unsqueeze(0)
+            .expand(wavelengths.numel(), -1, -1)
         )
 
-        field = amplitude * torch.exp(1j * phase)
 
-        return self.build_source(
-            field,
-            self.wavelength
-        )
-    
+# =====================================================
+# Deterministic illumination for solver comparison
+# =====================================================
+
+class CollimatedBeam(SingleBeamIllumination):
+    """Backward-compatible angled plane wave."""
+    def __init__(self, wavelength, irradiance=1.0, theta_x=0.0, theta_y=0.0,
+                 device="cpu", dtype=torch.float64, polarization="unpolarized"):
+        super().__init__(wavelength, theta_x=theta_x, theta_y=theta_y,
+                         irradiance=irradiance, device=device, dtype=dtype,
+                         polarization=polarization)
 
 
 class Sunlight(Illumination):
@@ -369,91 +454,8 @@ class Sunlight(Illumination):
             weights,
         )
 
-    def generate_fields(
-        self,
-        volume,
-        wavelengths,
-        theta_x,
-        theta_y,
-    ):
-        """
-        Generate a batch of collimated solar fields.
-
-        Parameters
-        ----------
-        wavelengths : tensor [B]
-        theta_x : tensor [B]
-        theta_y : tensor [B]
-
-        Returns
-        -------
-        fields : complex tensor [B, N, N]
-        """
-
-        X, Y = volume.entrance_coordinates
-
-        X = X.to(
-            device=self.device,
-            dtype=self.dtype,
-        )
-
-        Y = Y.to(
-            device=self.device,
-            dtype=self.dtype,
-        )
-
-        # --------------------------------------------------
-        # Add spatial dimensions for broadcasting
-        #
-        # wavelength:
-        #     [B] -> [B, 1, 1]
-        #
-        # coordinates:
-        #     [N, N] -> broadcast against B
-        # --------------------------------------------------
-
-        wavelength_batch = wavelengths[:, None, None]
-
-        theta_x_batch = theta_x[:, None, None]
-        theta_y_batch = theta_y[:, None, None]
-
-        k = (
-            2.0
-            * torch.pi
-            / wavelength_batch
-        )
-
-        phase = (
-            k
-            * (
-                X[None, :, :]
-                * torch.sin(theta_x_batch)
-                +
-                Y[None, :, :]
-                * torch.sin(theta_y_batch)
-            )
-        )
-
-        # --------------------------------------------------
-        # Scalar-field convention:
-        #
-        #     |field|² = irradiance [W/m²]
-        # --------------------------------------------------
-
-        amplitude = torch.sqrt(
-            torch.as_tensor(
-                self.irradiance,
-                dtype=self.dtype,
-                device=self.device,
-            )
-        )
-
-        fields = (
-            amplitude
-            * torch.exp(1j * phase)
-        )
-
-        return fields
+    def generate_fields(self, volume, wavelengths, theta_x, theta_y):
+        return plane_wave_fields(volume, wavelengths, theta_x, theta_y, self.irradiance)
 
     def clear_cache(self):
         self._cached_samples = None
