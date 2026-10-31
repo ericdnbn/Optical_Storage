@@ -1,0 +1,10 @@
+build/
+build-*/
+.DS_Store
+*.o
+*.a
+*.dylib
+*.so
+__pycache__/
+*.pyc
+/reference_parity/
