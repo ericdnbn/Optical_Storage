@@ -1,0 +1,2 @@
+/usr/bin/ar qc libparity_ours.a CMakeFiles/parity_ours.dir/Users/ericdenbin/Documents/Optical_Storage/caustics/src/ot_grid_solver.cpp.o CMakeFiles/parity_ours.dir/Users/ericdenbin/Documents/Optical_Storage/caustics/src/ot_map.cpp.o
+/usr/bin/ranlib libparity_ours.a

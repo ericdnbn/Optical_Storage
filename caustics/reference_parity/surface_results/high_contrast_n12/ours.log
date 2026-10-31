@@ -1,0 +1,11 @@
+our pass 1 solve_ms=41.6725 normal_rmse=0.229571
+our pass 2 solve_ms=24.4776 normal_rmse=0.228869
+our pass 3 solve_ms=20.2499 normal_rmse=0.22887
+our pass 4 solve_ms=12.186 normal_rmse=0.22887
+our pass 5 solve_ms=13.181 normal_rmse=0.22887
+our pass 6 solve_ms=14.06 normal_rmse=0.22887
+our pass 7 solve_ms=12.0343 normal_rmse=0.22887
+our pass 8 solve_ms=14.7202 normal_rmse=0.22887
+our pass 9 solve_ms=13.132 normal_rmse=0.22887
+our pass 10 solve_ms=13.8585 normal_rmse=0.22887
+Public optimize_surface() vs diagnostic ten-pass max difference: 0

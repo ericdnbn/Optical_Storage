@@ -1,0 +1,11 @@
+pass,solve_ms,total_ms,normal_rmse,ceres_iterations,converged
+1,611.685,614.675,nan,-1,unknown
+2,341.118,344.122,nan,-1,unknown
+3,103.907,106.842,nan,-1,unknown
+4,79.5903,82.601,nan,-1,unknown
+5,83.4061,86.4588,nan,-1,unknown
+6,68.4946,72.192,nan,-1,unknown
+7,65.6994,68.6069,nan,-1,unknown
+8,72.2223,75.2885,nan,-1,unknown
+9,75.6189,78.5836,nan,-1,unknown
+10,102.913,108.354,nan,-1,unknown

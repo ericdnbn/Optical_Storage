@@ -1,0 +1,449 @@
+WARNING: Logging before InitGoogleLogging() is written to STDERR
+W20261027 20:16:29.686166 0x11a7c2600 preprocessor.cc:67] Specified options.num_threads: 16 exceeds maximum available from the threading model Ceres was compiled with: 4.  Bounding to maximum number available.
+32, 32, 1.000000, 1.000000
+iter      cost      cost_change  |gradient|   |step|    tr_ratio  tr_radius  ls_iter  iter_time  total_time
+   0  3.129769e-05    0.00e+00    2.63e-05   0.00e+00   0.00e+00  1.00e+04        0    4.83e-03    4.84e-02
+   1  2.436858e-05    6.93e-06    5.96e-05   0.00e+00   1.00e+00  3.00e+04       81    8.59e-02    1.34e-01
+   2  2.255429e-05    1.81e-06    3.12e-05   3.14e-02   1.00e+00  9.00e+04       91    7.35e-02    2.08e-01
+   3  2.239763e-05    1.57e-07    6.34e-06   1.05e-02   1.00e+00  2.70e+05      122    8.21e-02    2.90e-01
+   4  2.237794e-05    1.97e-08    1.86e-06   5.13e-03   1.00e+00  8.10e+05      168    5.80e-02    3.48e-01
+   5  2.237761e-05    3.34e-10    2.69e-07   4.76e-04   1.00e+00  2.43e+06      221    7.02e-02    4.18e-01
+
+Solver Summary (v 2.2.0-eigen-(3.5.0)-lapack-suitesparse-(7.10.1)-metis-(5.1.0)-eigensparse)
+
+                                     Original                  Reduced
+Parameter blocks                         1024                     1024
+Parameters                               3072                     3072
+Residual blocks                          2948                     2948
+Residuals                                8844                     8844
+
+Minimizer                        TRUST_REGION
+Trust region strategy     LEVENBERG_MARQUARDT
+                                        Given                     Used
+Linear solver                 ITERATIVE_SCHUR          ITERATIVE_SCHUR
+Preconditioner                         JACOBI                   JACOBI
+Threads                                    16                        4
+Linear solver ordering              AUTOMATIC                  121,903
+Schur structure                         3,3,3                    3,3,3
+
+Cost:
+Initial                          3.129769e-05
+Final                            2.237761e-05
+Change                           8.920086e-06
+
+Minimizer iterations                        6
+Successful steps                            6
+Unsuccessful steps                          0
+
+Time (in seconds):
+Preprocessor                         0.043615
+
+  Residual only evaluation           0.002918 (6)
+  Jacobian & residual evaluation     0.014183 (6)
+  Linear solver                      0.438892 (6)
+Minimizer                            0.464567
+
+Postprocessor                        0.000095
+Total                                0.508277
+
+Termination:                      CONVERGENCE (Function tolerance reached. |cost_change|/cost: 2.528125e-07 <= 1.000000e-06)
+
+W20261027 20:16:30.193012 0x11a7c2600 preprocessor.cc:67] Specified options.num_threads: 16 exceeds maximum available from the threading model Ceres was compiled with: 4.  Bounding to maximum number available.
+reference pass 1 solve_ms=529.58
+iter      cost      cost_change  |gradient|   |step|    tr_ratio  tr_radius  ls_iter  iter_time  total_time
+   0  2.253827e-05    0.00e+00    2.82e-07   0.00e+00   0.00e+00  1.00e+04        0    2.48e-03    1.47e-02
+   1  2.253817e-05    9.35e-11    2.04e-07   0.00e+00   1.00e+00  3.00e+04      107    5.17e-02    6.65e-02
+   2  2.253815e-05    2.39e-11    2.04e-07   1.19e-04   1.00e+00  9.00e+04      100    4.49e-02    1.11e-01
+
+Solver Summary (v 2.2.0-eigen-(3.5.0)-lapack-suitesparse-(7.10.1)-metis-(5.1.0)-eigensparse)
+
+                                     Original                  Reduced
+Parameter blocks                         1024                     1024
+Parameters                               3072                     3072
+Residual blocks                          2948                     2948
+Residuals                                8844                     8844
+
+Minimizer                        TRUST_REGION
+Trust region strategy     LEVENBERG_MARQUARDT
+                                        Given                     Used
+Linear solver                 ITERATIVE_SCHUR          ITERATIVE_SCHUR
+Preconditioner                         JACOBI                   JACOBI
+Threads                                    16                        4
+Linear solver ordering              AUTOMATIC                  121,903
+Schur structure                         3,3,3                    3,3,3
+
+Cost:
+Initial                          2.253827e-05
+Final                            2.253815e-05
+Change                           1.173580e-10
+
+Minimizer iterations                        3
+Successful steps                            3
+Unsuccessful steps                          0
+
+Time (in seconds):
+Preprocessor                         0.012169
+
+  Residual only evaluation           0.002203 (3)
+  Jacobian & residual evaluation     0.006819 (3)
+  Linear solver                      0.154250 (3)
+Minimizer                            0.166716
+
+Postprocessor                        0.000103
+Total                                0.178988
+
+Termination:                      CONVERGENCE (Function tolerance reached. |cost_change|/cost: 1.719577e-07 <= 1.000000e-06)
+
+W20261027 20:16:30.384329 0x11a7c2600 preprocessor.cc:67] Specified options.num_threads: 16 exceeds maximum available from the threading model Ceres was compiled with: 4.  Bounding to maximum number available.
+reference pass 2 solve_ms=185.505
+iter      cost      cost_change  |gradient|   |step|    tr_ratio  tr_radius  ls_iter  iter_time  total_time
+   0  2.253845e-05    0.00e+00    2.04e-07   0.00e+00   0.00e+00  1.00e+04        0    3.26e-03    1.49e-02
+
+Solver Summary (v 2.2.0-eigen-(3.5.0)-lapack-suitesparse-(7.10.1)-metis-(5.1.0)-eigensparse)
+
+                                     Original                  Reduced
+Parameter blocks                         1024                     1024
+Parameters                               3072                     3072
+Residual blocks                          2948                     2948
+Residuals                                8844                     8844
+
+Minimizer                        TRUST_REGION
+Trust region strategy     LEVENBERG_MARQUARDT
+                                        Given                     Used
+Linear solver                 ITERATIVE_SCHUR          ITERATIVE_SCHUR
+Preconditioner                         JACOBI                   JACOBI
+Threads                                    16                        4
+Linear solver ordering              AUTOMATIC                  121,903
+Schur structure                         3,3,3                    3,3,3
+
+Cost:
+Initial                          2.253845e-05
+Final                            2.253845e-05
+Change                           0.000000e+00
+
+Minimizer iterations                        1
+Successful steps                            1
+Unsuccessful steps                          0
+
+Time (in seconds):
+Preprocessor                         0.011621
+
+  Residual only evaluation           0.000482 (1)
+  Jacobian & residual evaluation     0.002594 (1)
+  Linear solver                      0.042668 (1)
+Minimizer                            0.047062
+
+Postprocessor                        0.000099
+Total                                0.058782
+
+Termination:                      CONVERGENCE (Function tolerance reached. |cost_change|/cost: 1.093098e-07 <= 1.000000e-06)
+
+W20261027 20:16:30.455520 0x11a7c2600 preprocessor.cc:67] Specified options.num_threads: 16 exceeds maximum available from the threading model Ceres was compiled with: 4.  Bounding to maximum number available.
+reference pass 3 solve_ms=65.0807
+iter      cost      cost_change  |gradient|   |step|    tr_ratio  tr_radius  ls_iter  iter_time  total_time
+   0  2.253845e-05    0.00e+00    2.04e-07   0.00e+00   0.00e+00  1.00e+04        0    3.23e-03    1.49e-02
+
+Solver Summary (v 2.2.0-eigen-(3.5.0)-lapack-suitesparse-(7.10.1)-metis-(5.1.0)-eigensparse)
+
+                                     Original                  Reduced
+Parameter blocks                         1024                     1024
+Parameters                               3072                     3072
+Residual blocks                          2948                     2948
+Residuals                                8844                     8844
+
+Minimizer                        TRUST_REGION
+Trust region strategy     LEVENBERG_MARQUARDT
+                                        Given                     Used
+Linear solver                 ITERATIVE_SCHUR          ITERATIVE_SCHUR
+Preconditioner                         JACOBI                   JACOBI
+Threads                                    16                        4
+Linear solver ordering              AUTOMATIC                  121,903
+Schur structure                         3,3,3                    3,3,3
+
+Cost:
+Initial                          2.253845e-05
+Final                            2.253845e-05
+Change                           0.000000e+00
+
+Minimizer iterations                        1
+Successful steps                            1
+Unsuccessful steps                          0
+
+Time (in seconds):
+Preprocessor                         0.011649
+
+  Residual only evaluation           0.000347 (1)
+  Jacobian & residual evaluation     0.002563 (1)
+  Linear solver                      0.041428 (1)
+Minimizer                            0.045645
+
+Postprocessor                        0.000078
+Total                                0.057372
+
+Termination:                      CONVERGENCE (Function tolerance reached. |cost_change|/cost: 1.093099e-07 <= 1.000000e-06)
+
+W20261027 20:16:30.527162 0x11a7c2600 preprocessor.cc:67] Specified options.num_threads: 16 exceeds maximum available from the threading model Ceres was compiled with: 4.  Bounding to maximum number available.
+reference pass 4 solve_ms=65.6505
+iter      cost      cost_change  |gradient|   |step|    tr_ratio  tr_radius  ls_iter  iter_time  total_time
+   0  2.253845e-05    0.00e+00    2.04e-07   0.00e+00   0.00e+00  1.00e+04        0    3.03e-03    2.11e-02
+
+Solver Summary (v 2.2.0-eigen-(3.5.0)-lapack-suitesparse-(7.10.1)-metis-(5.1.0)-eigensparse)
+
+                                     Original                  Reduced
+Parameter blocks                         1024                     1024
+Parameters                               3072                     3072
+Residual blocks                          2948                     2948
+Residuals                                8844                     8844
+
+Minimizer                        TRUST_REGION
+Trust region strategy     LEVENBERG_MARQUARDT
+                                        Given                     Used
+Linear solver                 ITERATIVE_SCHUR          ITERATIVE_SCHUR
+Preconditioner                         JACOBI                   JACOBI
+Threads                                    16                        4
+Linear solver ordering              AUTOMATIC                  121,903
+Schur structure                         3,3,3                    3,3,3
+
+Cost:
+Initial                          2.253845e-05
+Final                            2.253845e-05
+Change                           0.000000e+00
+
+Minimizer iterations                        1
+Successful steps                            1
+Unsuccessful steps                          0
+
+Time (in seconds):
+Preprocessor                         0.018117
+
+  Residual only evaluation           0.000436 (1)
+  Jacobian & residual evaluation     0.002450 (1)
+  Linear solver                      0.063438 (1)
+Minimizer                            0.067534
+
+Postprocessor                        0.000073
+Total                                0.085724
+
+Termination:                      CONVERGENCE (Function tolerance reached. |cost_change|/cost: 1.093098e-07 <= 1.000000e-06)
+
+W20261027 20:16:30.631015 0x11a7c2600 preprocessor.cc:67] Specified options.num_threads: 16 exceeds maximum available from the threading model Ceres was compiled with: 4.  Bounding to maximum number available.
+reference pass 5 solve_ms=92.1466
+iter      cost      cost_change  |gradient|   |step|    tr_ratio  tr_radius  ls_iter  iter_time  total_time
+   0  2.253845e-05    0.00e+00    2.04e-07   0.00e+00   0.00e+00  1.00e+04        0    3.10e-03    1.79e-02
+
+Solver Summary (v 2.2.0-eigen-(3.5.0)-lapack-suitesparse-(7.10.1)-metis-(5.1.0)-eigensparse)
+
+                                     Original                  Reduced
+Parameter blocks                         1024                     1024
+Parameters                               3072                     3072
+Residual blocks                          2948                     2948
+Residuals                                8844                     8844
+
+Minimizer                        TRUST_REGION
+Trust region strategy     LEVENBERG_MARQUARDT
+                                        Given                     Used
+Linear solver                 ITERATIVE_SCHUR          ITERATIVE_SCHUR
+Preconditioner                         JACOBI                   JACOBI
+Threads                                    16                        4
+Linear solver ordering              AUTOMATIC                  121,903
+Schur structure                         3,3,3                    3,3,3
+
+Cost:
+Initial                          2.253845e-05
+Final                            2.253845e-05
+Change                           0.000000e+00
+
+Minimizer iterations                        1
+Successful steps                            1
+Unsuccessful steps                          0
+
+Time (in seconds):
+Preprocessor                         0.014777
+
+  Residual only evaluation           0.000421 (1)
+  Jacobian & residual evaluation     0.002512 (1)
+  Linear solver                      0.049160 (1)
+Minimizer                            0.053989
+
+Postprocessor                        0.000069
+Total                                0.068836
+
+Termination:                      CONVERGENCE (Function tolerance reached. |cost_change|/cost: 1.093098e-07 <= 1.000000e-06)
+
+W20261027 20:16:30.715652 0x11a7c2600 preprocessor.cc:67] Specified options.num_threads: 16 exceeds maximum available from the threading model Ceres was compiled with: 4.  Bounding to maximum number available.
+reference pass 6 solve_ms=76.4858
+iter      cost      cost_change  |gradient|   |step|    tr_ratio  tr_radius  ls_iter  iter_time  total_time
+   0  2.253845e-05    0.00e+00    2.04e-07   0.00e+00   0.00e+00  1.00e+04        0    2.65e-03    1.83e-02
+
+Solver Summary (v 2.2.0-eigen-(3.5.0)-lapack-suitesparse-(7.10.1)-metis-(5.1.0)-eigensparse)
+
+                                     Original                  Reduced
+Parameter blocks                         1024                     1024
+Parameters                               3072                     3072
+Residual blocks                          2948                     2948
+Residuals                                8844                     8844
+
+Minimizer                        TRUST_REGION
+Trust region strategy     LEVENBERG_MARQUARDT
+                                        Given                     Used
+Linear solver                 ITERATIVE_SCHUR          ITERATIVE_SCHUR
+Preconditioner                         JACOBI                   JACOBI
+Threads                                    16                        4
+Linear solver ordering              AUTOMATIC                  121,903
+Schur structure                         3,3,3                    3,3,3
+
+Cost:
+Initial                          2.253845e-05
+Final                            2.253845e-05
+Change                           0.000000e+00
+
+Minimizer iterations                        1
+Successful steps                            1
+Unsuccessful steps                          0
+
+Time (in seconds):
+Preprocessor                         0.015641
+
+  Residual only evaluation           0.000433 (1)
+  Jacobian & residual evaluation     0.002123 (1)
+  Linear solver                      0.042131 (1)
+Minimizer                            0.045834
+
+Postprocessor                        0.000076
+Total                                0.061551
+
+Termination:                      CONVERGENCE (Function tolerance reached. |cost_change|/cost: 1.093099e-07 <= 1.000000e-06)
+
+W20261027 20:16:30.793286 0x11a7c2600 preprocessor.cc:67] Specified options.num_threads: 16 exceeds maximum available from the threading model Ceres was compiled with: 4.  Bounding to maximum number available.
+reference pass 7 solve_ms=72.8921
+iter      cost      cost_change  |gradient|   |step|    tr_ratio  tr_radius  ls_iter  iter_time  total_time
+   0  2.253845e-05    0.00e+00    2.04e-07   0.00e+00   0.00e+00  1.00e+04        0    2.44e-03    1.77e-02
+
+Solver Summary (v 2.2.0-eigen-(3.5.0)-lapack-suitesparse-(7.10.1)-metis-(5.1.0)-eigensparse)
+
+                                     Original                  Reduced
+Parameter blocks                         1024                     1024
+Parameters                               3072                     3072
+Residual blocks                          2948                     2948
+Residuals                                8844                     8844
+
+Minimizer                        TRUST_REGION
+Trust region strategy     LEVENBERG_MARQUARDT
+                                        Given                     Used
+Linear solver                 ITERATIVE_SCHUR          ITERATIVE_SCHUR
+Preconditioner                         JACOBI                   JACOBI
+Threads                                    16                        4
+Linear solver ordering              AUTOMATIC                  121,903
+Schur structure                         3,3,3                    3,3,3
+
+Cost:
+Initial                          2.253845e-05
+Final                            2.253845e-05
+Change                           0.000000e+00
+
+Minimizer iterations                        1
+Successful steps                            1
+Unsuccessful steps                          0
+
+Time (in seconds):
+Preprocessor                         0.015224
+
+  Residual only evaluation           0.000408 (1)
+  Jacobian & residual evaluation     0.001874 (1)
+  Linear solver                      0.036513 (1)
+Minimizer                            0.040002
+
+Postprocessor                        0.000068
+Total                                0.055295
+
+Termination:                      CONVERGENCE (Function tolerance reached. |cost_change|/cost: 1.093098e-07 <= 1.000000e-06)
+
+W20261027 20:16:30.864015 0x11a7c2600 preprocessor.cc:67] Specified options.num_threads: 16 exceeds maximum available from the threading model Ceres was compiled with: 4.  Bounding to maximum number available.
+reference pass 8 solve_ms=61.4043
+iter      cost      cost_change  |gradient|   |step|    tr_ratio  tr_radius  ls_iter  iter_time  total_time
+   0  2.253845e-05    0.00e+00    2.04e-07   0.00e+00   0.00e+00  1.00e+04        0    3.28e-03    1.67e-02
+
+Solver Summary (v 2.2.0-eigen-(3.5.0)-lapack-suitesparse-(7.10.1)-metis-(5.1.0)-eigensparse)
+
+                                     Original                  Reduced
+Parameter blocks                         1024                     1024
+Parameters                               3072                     3072
+Residual blocks                          2948                     2948
+Residuals                                8844                     8844
+
+Minimizer                        TRUST_REGION
+Trust region strategy     LEVENBERG_MARQUARDT
+                                        Given                     Used
+Linear solver                 ITERATIVE_SCHUR          ITERATIVE_SCHUR
+Preconditioner                         JACOBI                   JACOBI
+Threads                                    16                        4
+Linear solver ordering              AUTOMATIC                  121,903
+Schur structure                         3,3,3                    3,3,3
+
+Cost:
+Initial                          2.253845e-05
+Final                            2.253845e-05
+Change                           0.000000e+00
+
+Minimizer iterations                        1
+Successful steps                            1
+Unsuccessful steps                          0
+
+Time (in seconds):
+Preprocessor                         0.013446
+
+  Residual only evaluation           0.000414 (1)
+  Jacobian & residual evaluation     0.002473 (1)
+  Linear solver                      0.061919 (1)
+Minimizer                            0.066268
+
+Postprocessor                        0.000070
+Total                                0.079784
+
+Termination:                      CONVERGENCE (Function tolerance reached. |cost_change|/cost: 1.093098e-07 <= 1.000000e-06)
+
+W20261027 20:16:30.960317 0x11a7c2600 preprocessor.cc:67] Specified options.num_threads: 16 exceeds maximum available from the threading model Ceres was compiled with: 4.  Bounding to maximum number available.
+reference pass 9 solve_ms=88.6399
+iter      cost      cost_change  |gradient|   |step|    tr_ratio  tr_radius  ls_iter  iter_time  total_time
+   0  2.253845e-05    0.00e+00    2.04e-07   0.00e+00   0.00e+00  1.00e+04        0    3.19e-03    1.85e-02
+
+Solver Summary (v 2.2.0-eigen-(3.5.0)-lapack-suitesparse-(7.10.1)-metis-(5.1.0)-eigensparse)
+
+                                     Original                  Reduced
+Parameter blocks                         1024                     1024
+Parameters                               3072                     3072
+Residual blocks                          2948                     2948
+Residuals                                8844                     8844
+
+Minimizer                        TRUST_REGION
+Trust region strategy     LEVENBERG_MARQUARDT
+                                        Given                     Used
+Linear solver                 ITERATIVE_SCHUR          ITERATIVE_SCHUR
+Preconditioner                         JACOBI                   JACOBI
+Threads                                    16                        4
+Linear solver ordering              AUTOMATIC                  121,903
+Schur structure                         3,3,3                    3,3,3
+
+Cost:
+Initial                          2.253845e-05
+Final                            2.253845e-05
+Change                           0.000000e+00
+
+Minimizer iterations                        1
+Successful steps                            1
+Unsuccessful steps                          0
+
+Time (in seconds):
+Preprocessor                         0.015260
+
+  Residual only evaluation           0.000363 (1)
+  Jacobian & residual evaluation     0.002570 (1)
+  Linear solver                      0.049495 (1)
+Minimizer                            0.053659
+
+Postprocessor                        0.000066
+Total                                0.068985
+
+Termination:                      CONVERGENCE (Function tolerance reached. |cost_change|/cost: 1.093099e-07 <= 1.000000e-06)
+
+reference pass 10 solve_ms=76.1957
