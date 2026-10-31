@@ -1,2 +1,0 @@
-/usr/bin/ar qc libcaustics.a CMakeFiles/caustics.dir/src/transport.cpp.o CMakeFiles/caustics.dir/src/ot_grid_solver.cpp.o CMakeFiles/caustics.dir/src/ot_map.cpp.o CMakeFiles/caustics.dir/src/surface_normals.cpp.o CMakeFiles/caustics.dir/src/surface_reconstruction.cpp.o CMakeFiles/caustics.dir/src/surface_optimization.cpp.o CMakeFiles/caustics.dir/src/reference_surface_mesh.cpp.o CMakeFiles/caustics.dir/src/reference_image.cpp.o CMakeFiles/caustics.dir/src/mesh_export.cpp.o
-/usr/bin/ranlib libcaustics.a
