@@ -1,4 +1,3 @@
-
 #include "mesh_export.hpp"
 #include "ot_grid_solver.hpp"
 #include "reference_surface_mesh.hpp"
@@ -17,13 +16,13 @@ namespace fs = std::filesystem;
 
 int main(int argc, char** argv) {
     try {
-        if (argc != 3 && argc != 5) {
+        if (argc != 3 && argc != 5 && argc != 6) {
             throw std::invalid_argument(
-                "Usage: optimize_image density.txt output_directory [columns rows]");
+                "Usage: optimize_image density.txt output_directory [columns rows [distance_m]]");
         }
         const fs::path input = argv[1], out = argv[2];
-        const std::size_t columns = argc == 5 ? std::stoul(argv[3]) : 128;
-        const std::size_t rows = argc == 5 ? std::stoul(argv[4]) : 176;
+        const std::size_t columns = argc >= 5 ? std::stoul(argv[3]) : 128;
+        const std::size_t rows = argc >= 5 ? std::stoul(argv[4]) : 176;
         if (columns < 3 || rows < 3 || columns > 1024 || rows > 1024)
             throw std::invalid_argument("Surface vertex dimensions must be 3..1024");
 
@@ -41,7 +40,17 @@ int main(int argc, char** argv) {
 
         constexpr double W = 0.0635;  // 63.5 mm aperture
         constexpr double H = 0.0889;  // 88.9 mm aperture
-        constexpr double L = 1.5;     // screen coordinate from entrance face (m)
+        // Distance from the flat entrance face (Z=0) to the screen.
+        // Old command lines keep the historical default of 1.5 meters.
+        double L = 1.5;
+        if (argc == 6) {
+            std::size_t consumed = 0;
+            L = std::stod(argv[5], &consumed);
+            if (consumed != std::string(argv[5]).size() || !std::isfinite(L) ||
+                L < 0.25 || L > 10.0)
+                throw std::invalid_argument("distance_m must be a finite value from 0.25 to 10 meters");
+        }
+        std::cout << "Projection screen distance (m): " << L << '\n';
         constexpr double N_GLASS = 1.4585;
         fs::create_directories(out);
 

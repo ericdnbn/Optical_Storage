@@ -1,127 +1,74 @@
-# Step 10 — Mesh export + first integrated optimization
+# Rune Studio — Update B / Interactive 3D mesh viewer
 
-## Install in your existing `caustics/` root
+This is a **frontend-only** increment on top of Update A. No modifications to the
+FastAPI backend, optical solver, optimizer settings, ray tracer, or saved targets.
 
-This ZIP contains `include/`, `src/`, `tests/`, `examples/`, `cmake/`, and
-`install_and_test.sh`. It does not replace any of the working OT/normal/Ceres
-source files. Make a Git commit of your current branch before applying.
+## Included files
 
-```bash
-unzip -o ~/Downloads/caustics_step10_patch.zip -d .
-bash install_and_test.sh
-```
+- `apps/web/src/GlassViewer.tsx` — NEW. Three.js / OBJLoader optical mesh viewer.
+- `apps/web/src/App.tsx` — changed only in the Inspect section, adds the viewer and a projection toggle.
+- `apps/web/src/App.css` — additional viewer styling; existing styles are retained.
 
-`install_and_test.sh` adds one *idempotent* line to the end of the root
-`CMakeLists.txt`: `include(cmake/mesh_export_targets.cmake)`, configures the
-Release build, and builds/runs Test 46.
+## Installation
 
-Equivalent manual installation:
-
-```cmake
-# At the end of your existing caustics/CMakeLists.txt
-include(cmake/mesh_export_targets.cmake)
-```
+From `~/Documents/Optical_Storage/caustics`:
 
 ```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --target test_46_mesh_export optimize_vertical_line -j2
-./build/test_46_mesh_export build/test_46_output
+cp apps/web/src/App.tsx apps/web/src/App.tsx.bak
+cp apps/web/src/App.css apps/web/src/App.css.bak
+unzip -o ~/Downloads/rune_studio_update_B_patch.zip -d .
+cd apps/web
+npm install three@0.187.0
+npm install -D @types/three@0.187.0
+npm run dev
 ```
 
-Run the first 20x28-vertex vertical-line image-to-surface pipeline:
+If Vite is already running, it should hot-reload. The dependencies must be installed
+only once, and `npm install` updates `package.json` and `package-lock.json` on your machine.
 
-```bash
-./build/optimize_vertical_line build/vertical_line
-```
+**No new API endpoints:** the existing `/api/projects/{pid}/runs/{rid}/assets/optimized_plate.obj`
+and `optimized_surface.obj` endpoints serve the meshes via the current Vite `/api` proxy.
 
-The driver uses a 32x32 OT density grid, a 63.5 x 88.9 mm reference-style
-(inset) optical mesh, a 1.5 m projection plane, fused silica index n=1.4585,
-air index 1, and ten Ceres outer passes. It always writes
-`optimized_surface.obj` plus `optimized_plate.obj` and `optimized_plate.stl`.
-The exported solid thickness is derived automatically from the optimized
-surface relief plus a configurable 0.5 mm backing allowance (a geometric
-starting assumption, not a manufacturing/strength certification). There is
-no enforced 3 mm maximum and no optical geometry squeezing.
+## Inspect workflow
 
-## Files/API
+1. Go to **Inspect** for any completed optimization run.
+2. **Complete Plate** loads the saved watertight plate OBJ; **Optical Surface** loads the
+   exposed freeform surface OBJ.
+3. Left mouse: orbit. Mouse wheel: zoom. Right mouse: pan.
+4. **Reset View** restores the framed oblique camera; **Front View** faces the XY surface.
+5. **Shaded** and **Wireframe** switch rendering without rewriting or reloading meshes.
+6. **Relief Exaggeration** appears in the *Optical Surface* mode only (1–30×), affecting
+   WebGL visualization only, not the exported geometry or ray-traced image.
+7. **Inspect Projected Image** reveals the existing Matplotlib comparison on demand;
+   hide it again with the same button. The redesigned projection viewer is Update C.
+8. Export OBJ/STL from Inspect as before.
 
-- `include/mesh_export.hpp` — exported types, inspection and writer API
-- `src/mesh_export.cpp` — implementation
-- `tests/test_46_mesh_export.cpp` — test cases and serialization roundtrip checks
-- `examples/optimize_vertical_line.cpp` — first integrated design run
-- `cmake/mesh_export_targets.cmake` — main-target extension
+### Notes
 
-`make_surface_export(surface)` preserves existing optimized coordinates and Z
-gauge. `make_solid_export(surface, options)` shifts Z by one constant so the
-highest exit-face point equals the automatically selected solid thickness, makes a flat
-entrance face at z=0, and adds outward-wound sidewalls. **Relative surface
-relief is unchanged**; it does not shrink, clip, or reoptimize the surface.
+- The optimizer exports OBJ in **millimeters** with the optical surface in XY and
+  relief along Z. The camera frames the true geometry, with an optional surface-only
+  exaggerated Z display.
+- Fine wireframe at 256×352 can look visually dense: that is the mesh topology,
+  not an error. Use Shaded for inspection of the overall geometry.
+- Three.js uses your browser's hardware-accelerated WebGL. If the viewport is blank,
+  open developer tools and look for a WebGL/context error.
+- Large OBJ files can take several seconds to parse on older Macs. A loading indicator
+  will appear; no optical recomputation is performed.
+- The 3D model is only loaded while Inspect is open, and resources are released when
+  leaving Inspect, switching run or switching mesh.
 
-### Full card dimensions with inset optical mesh
+## Smoke test
 
-`make_reference_surface_mesh()` deliberately insets the optical vertex mesh
-from the nominal full aperture. In `MeshExportOptions`, set both
-`nominal_width_m=0.0635` and `nominal_height_m=0.0889` to add an *unoptimized*
-perimeter collar to the complete nominal footprint. The collar is mechanical
-only; it does not increase the verified optical area. Geometrically folded
-collars are rejected.
+- **Prepare:** reopen saved project; sliders, reset, and save still work.
+- **Design:** generate surface from a saved target; verify no change to job handling.
+- **Inspect:** toggle Plate/Surface and Shaded/Wireframe; orbit/zoom/pan; reset.
+- Check surface relief slider changes only the visualization and downloads remain original.
+- Click **Inspect Projected Image** to reveal/hide the existing comparison image.
+- Select a different completed run under Design, then Inspect: verify a *different*
+  mesh is loaded, not a stale cached one.
 
-### Units
+## Next steps
 
-- In-memory `Vec3`, `MeshDiagnostics`: **meters**.
-- OBJ and binary STL default to **millimeters**, appropriate for many CAD
-  and 3D-printing workflows. Their headers label the convention.
-- STL has **no standardized unit metadata**; the receiving tool must be told
-  to interpret dimensions as millimeters. Use `ExportUnit::Meters` if needed.
-
-### Automatically sized solid, not a thickness-constrained optimization
-
-The Ceres optimizer determines the refractive-surface **shape/relief**; it does
-not solve for the slab's overall uniform backing thickness. The exporter
-chooses sufficient backing and translates the optical exit surface in Z
-without changing its relief or shape. Set:
-
-```cpp
-MeshExportOptions plate;
-plate.total_thickness_m = 0.0;         // automatic sizing
-plate.minimum_remaining_thickness_m = 0.0005; // illustrative backing
-plate.nominal_width_m = 0.0635;
-plate.nominal_height_m = 0.0889;
-```
-
-Actual plate thickness is `max(preferred thickness, relief + backing)`. A
-positive `total_thickness_m` is a **preference/minimum**, not a hard maximum.
-The example always writes `optimized_plate.obj` and `optimized_plate.stl` if
-the geometry is valid. It prints a notice if thickness exceeds ~1 inch
-(25.4 mm), but does not fail or rescale the optical surface for that reason.
-
-Invalid numerical geometry (nonfinite vertices, bad winding, impossible
-collar) is still rejected to avoid producing malformed CAD files.
-
-Note: thickness may affect true optical propagation through a solid; adding
-uniform backing is only a geometry export operation. Neither physical
-image formation nor mechanical manufacturability is yet verified.
-
-## Validation performed here
-
-The standalone implementation and Test 46 were compiled with g++ -std=c++17
--O2 -Wall -Wextra -Wpedantic, using the saved `ReconstructedSurface` header and
-minimal stubs for unrelated optical dependencies. Five checks passed:
-
-- Flat plate volume, dimensions, watertightness and edge winding
-- Actual OBJ and binary STL file structure, counts and mm-scale extents
-- Relief-preserving inset mesh plus nominal-sized perimeter collar
-- Automatic solid expansion when relief exceeds a 3 mm preferred thickness
-- Rejection of inverted triangles
-
-The integrated example was syntax-checked against the saved public headers,
-not linked or run here with your exact Ceres installation. The Mac project's
-full native build is still the final integration check.
-
-## Parity note
-
-The uploaded Step 9 report is NOT a proof of final surface-geometry parity.
-First-pass inverse-Snell normals match, and flat surfaces match exactly, but
-high-contrast optimized surfaces have nonzero shape differences even after
-removing constant Z translation. Export functionality can be validated
-independently without changing the OT solver or pretending optical parity.
+- **Update C:** high-definition, on-demand projection viewer without Matplotlib framing.
+- **Update D:** optional pipeline fidelity checks if future discrepancies persist;
+  previous poor output was traced to choosing insufficient surface resolution.

@@ -8,3 +8,6 @@ build-*/
 __pycache__/
 *.pyc
 /reference_parity/
+apps/data/
+apps/web/node_modules/
+apps/web/dist/

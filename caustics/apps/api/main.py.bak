@@ -1,0 +1,224 @@
+"""Rune Studio local API — Phase 1: live optical target preparation.
+
+Run from the caustics root:
+    python -m uvicorn apps.api.main:app --reload --host 127.0.0.1 --port 8000
+"""
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timezone
+from io import BytesIO
+import json
+from pathlib import Path
+import re
+import shutil
+import sys
+from uuid import uuid4
+
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+from PIL import Image, ImageOps, UnidentifiedImageError
+from typing import Literal
+
+ROOT = Path(__file__).resolve().parents[2]
+PREPARE_SCRIPT = ROOT / "prepare_target.py"
+DATA = ROOT / "apps" / "data" / "projects"
+DATA.mkdir(parents=True, exist_ok=True)
+MAX_UPLOAD_BYTES = 12 * 1024 * 1024
+MAX_IMAGE_PIXELS = 20_000_000
+ID_PATTERN = re.compile(r"[a-f0-9]{32}\Z")
+
+app = FastAPI(title="Rune Studio API", version="0.2.0")
+
+
+class PreprocessSettings(BaseModel):
+    """Validated UI settings. Other CLI-only features remain available for later panels."""
+    floor: float = Field(0.06, gt=0.0, le=1.0)
+    width_mm: float = Field(63.5, gt=0.0, le=500.0)
+    height_mm: float = Field(88.9, gt=0.0, le=500.0)
+    fit: Literal["contain", "cover", "stretch"] = "contain"
+    invert: bool = False
+    auto_crop: bool = False
+    brightness: float = Field(1.0, ge=0.5, le=2.0)
+    contrast: float = Field(1.0, ge=0.5, le=2.5)
+    gamma: float = Field(1.0, ge=0.5, le=2.5)
+    tone_map: Literal["none", "autocontrast", "equalize"] = "none"
+    sharpen: float = Field(0.0, ge=0.0, le=1.5)
+    sharpen_radius_mm: float = Field(0.2, gt=0.0, le=3.0)
+    line_art_preserve: bool = False
+    line_art_strength: float = Field(0.5, ge=0.0, le=1.0)
+    line_art_radius_mm: float = Field(1.0, gt=0.0, le=3.0)
+    ink: Literal["dark", "bright"] = "dark"
+    adaptive_stroke_mm: float | None = Field(None, gt=0.0, le=4.0)
+    simplify_min_feature_mm: float | None = Field(None, gt=0.0, le=4.0)
+
+
+class SaveTargetRequest(BaseModel):
+    name: str = Field("Prepared target", min_length=1, max_length=100)
+    settings: PreprocessSettings
+
+
+def project_directory(pid: str) -> Path:
+    if not ID_PATTERN.fullmatch(pid):
+        raise HTTPException(404, "Project not found")
+    path = DATA / pid
+    if not path.is_dir():
+        raise HTTPException(404, "Project not found")
+    return path
+
+
+def item_id(value: str) -> str:
+    if not ID_PATTERN.fullmatch(value):
+        raise HTTPException(404, "Asset not found")
+    return value
+
+
+def cli_arguments(settings: PreprocessSettings) -> list[str]:
+    """Allowlist CLI flags: no shell or arbitrary user-supplied arguments."""
+    args = [
+        "--size", "512", "--floor", str(settings.floor),
+        "--width-mm", str(settings.width_mm),
+        "--height-mm", str(settings.height_mm),
+        "--fit", settings.fit, "--brightness", str(settings.brightness),
+        "--contrast", str(settings.contrast), "--gamma", str(settings.gamma),
+        "--tone-map", settings.tone_map, "--sharpen", str(settings.sharpen),
+        "--sharpen-radius-mm", str(settings.sharpen_radius_mm),
+        "--ink", settings.ink,
+    ]
+    if settings.invert:
+        args.append("--invert")
+    if settings.auto_crop:
+        args.append("--auto-crop")
+    if settings.line_art_preserve:
+        args += [
+            "--line-art-preserve", "--line-art-strength", str(settings.line_art_strength),
+            "--line-art-radius-mm", str(settings.line_art_radius_mm),
+        ]
+    if settings.adaptive_stroke_mm is not None:
+        args += ["--adaptive-stroke-mm", str(settings.adaptive_stroke_mm)]
+    if settings.simplify_min_feature_mm is not None:
+        args += ["--simplify-min-feature-mm", str(settings.simplify_min_feature_mm)]
+    return args
+
+
+async def generate_target(project: Path, target_dir: Path, settings: PreprocessSettings):
+    target_dir.mkdir(parents=True, exist_ok=False)
+    command = [
+        sys.executable, str(PREPARE_SCRIPT), str(project / "original.png"),
+        "--output", str(target_dir), *cli_arguments(settings),
+    ]
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *command, cwd=str(ROOT),
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=90)
+        except asyncio.TimeoutError:
+            proc.kill()
+            await proc.communicate()
+            raise HTTPException(504, "Preprocessing timed out")
+        if proc.returncode != 0:
+            detail = (stderr or stdout).decode("utf-8", errors="replace")[-1500:]
+            raise HTTPException(422, f"Preprocessing failed: {detail}")
+        if not (target_dir / "target_preview.png").is_file():
+            raise HTTPException(500, "Preprocessor did not create a preview")
+    except Exception:
+        shutil.rmtree(target_dir, ignore_errors=True)
+        raise
+
+
+@app.get("/api/health")
+def health():
+    return {"status": "ok", "application": "Rune Studio", "version": "0.2.0"}
+
+
+@app.post("/api/projects", status_code=201)
+async def create_project(file: UploadFile = File(...)):
+    raw = await file.read(MAX_UPLOAD_BYTES + 1)
+    await file.close()
+    if len(raw) > MAX_UPLOAD_BYTES:
+        raise HTTPException(413, "Image exceeds 12 MB")
+    try:
+        with Image.open(BytesIO(raw)) as opened:
+            if opened.format not in ("PNG", "JPEG", "WEBP"):
+                raise HTTPException(415, "Please upload PNG, JPEG, or WebP")
+            if opened.width * opened.height > MAX_IMAGE_PIXELS:
+                raise HTTPException(413, "Image exceeds 20 megapixels")
+            image = ImageOps.exif_transpose(opened)
+            image.load()
+            image = image.convert("RGBA" if "A" in image.getbands() else "RGB")
+    except (UnidentifiedImageError, OSError, ValueError):
+        raise HTTPException(415, "Invalid image file")
+
+    pid = uuid4().hex
+    project = DATA / pid
+    project.mkdir(parents=True)
+    image.save(project / "original.png")
+    (project / "project.json").write_text(json.dumps({
+        "id": pid, "name": (file.filename or "Untitled")[:200],
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }, indent=2))
+    return {"project_id": pid, "original_url": f"/api/projects/{pid}/original"}
+
+
+@app.get("/api/projects/{pid}/original")
+def original_image(pid: str):
+    return FileResponse(project_directory(pid) / "original.png", media_type="image/png")
+
+
+@app.post("/api/projects/{pid}/preview")
+async def preview_target(pid: str, settings: PreprocessSettings):
+    project = project_directory(pid)
+    revision = uuid4().hex
+    out = project / "previews" / revision
+    await generate_target(project, out, settings)
+    # Keep the most recent 12 revisions. Each preview has a unique URL.
+    revisions = sorted((project / "previews").iterdir(), key=lambda p: p.stat().st_mtime, reverse=True)
+    for old in revisions[12:]:
+        if old.is_dir():
+            shutil.rmtree(old, ignore_errors=True)
+    return {"preview_url": f"/api/projects/{pid}/previews/{revision}"}
+
+
+@app.get("/api/projects/{pid}/previews/{revision}")
+def preview_image(pid: str, revision: str):
+    path = project_directory(pid) / "previews" / item_id(revision) / "target_preview.png"
+    if not path.is_file():
+        raise HTTPException(404, "Preview not found")
+    return FileResponse(path, media_type="image/png")
+
+
+@app.post("/api/projects/{pid}/targets", status_code=201)
+async def save_target(pid: str, data: SaveTargetRequest):
+    project = project_directory(pid)
+    tid = uuid4().hex
+    out = project / "targets" / tid
+    await generate_target(project, out, data.settings)
+    (out / "target.json").write_text(json.dumps({
+        "id": tid, "name": data.name,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "settings": data.settings.model_dump(),
+    }, indent=2))
+    return {
+        "target_id": tid,
+        "preview_url": f"/api/projects/{pid}/targets/{tid}/preview",
+        "density_url": f"/api/projects/{pid}/targets/{tid}/density",
+    }
+
+
+@app.get("/api/projects/{pid}/targets/{tid}/preview")
+def saved_preview(pid: str, tid: str):
+    path = project_directory(pid) / "targets" / item_id(tid) / "target_preview.png"
+    if not path.is_file():
+        raise HTTPException(404, "Target not found")
+    return FileResponse(path, media_type="image/png")
+
+
+@app.get("/api/projects/{pid}/targets/{tid}/density")
+def saved_density(pid: str, tid: str):
+    path = project_directory(pid) / "targets" / item_id(tid) / "density.txt"
+    if not path.is_file():
+        raise HTTPException(404, "Density not found")
+    return FileResponse(path, media_type="text/plain", filename="density.txt")
