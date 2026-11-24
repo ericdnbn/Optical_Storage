@@ -7,7 +7,12 @@ build-*/
 *.so
 __pycache__/
 *.pyc
+.pytest_cache/
 /reference_parity/
 apps/data/
 apps/web/node_modules/
 apps/web/dist/
+rune_studio_backups/
+
+rune_studio_benchmarks/
+/rune_v7_42_results_review.zip

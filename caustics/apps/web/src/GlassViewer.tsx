@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js'
+import { exposedLegacyCollarPreview } from './plateViewportGeometry'
 
 type GeometryView = 'plate' | 'surface'
 type DisplayMode = 'shaded' | 'wireframe'
@@ -24,6 +25,7 @@ type Session = {
 type GlassViewerProps = {
   plateUrl: string
   surfaceUrl: string
+  overlay?: ReactNode
 }
 
 /**
@@ -31,7 +33,7 @@ type GlassViewerProps = {
  * The meshes exported by our optimizer use millimeters and lie in XY,
  * with the optical relief along Z.
  */
-export default function GlassViewer({ plateUrl, surfaceUrl }: GlassViewerProps) {
+export default function GlassViewer({ plateUrl, surfaceUrl, overlay }: GlassViewerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const sessionRef = useRef<Session | null>(null)
   const [geometryView, setGeometryView] = useState<GeometryView>('plate')
@@ -134,8 +136,17 @@ export default function GlassViewer({ plateUrl, surfaceUrl }: GlassViewerProps) 
       try {
         const response = await fetch(meshUrl, { signal: controller.signal })
         if (!response.ok) throw new Error(`Unable to load saved geometry (HTTP ${response.status}).`)
-        const data = await response.text()
+        let data = await response.text()
         if (!active) return
+        if (geometryView === 'plate') {
+          // A legacy rim is corrected for visual inspection only; never mutate
+          // historical OBJ/STL exports or their numerical/provenance records.
+          const surfaceResponse = await fetch(surfaceUrl, { signal: controller.signal })
+          if (surfaceResponse.ok) {
+            const preview = exposedLegacyCollarPreview(data, await surfaceResponse.text())
+            data = preview.obj
+          }
+        }
         loaded = new OBJLoader().parse(data)
         if (!active) { disposeModel(loaded); return }
 
@@ -147,7 +158,8 @@ export default function GlassViewer({ plateUrl, surfaceUrl }: GlassViewerProps) 
           metalness: 0.07,
           clearcoat: 0.9,
           clearcoatRoughness: 0.12,
-          side: THREE.DoubleSide,
+          side: THREE.FrontSide,
+          flatShading: true,
           wireframe: displayMode === 'wireframe',
         })
 
@@ -228,7 +240,7 @@ export default function GlassViewer({ plateUrl, surfaceUrl }: GlassViewerProps) 
   // Changing the mesh file creates a fresh camera and GPU scene.
   // Material and relief controls update the loaded scene without refetching.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [meshUrl])
+  }, [meshUrl, surfaceUrl, geometryView])
 
   useEffect(() => {
     if (sessionRef.current) sessionRef.current.material.wireframe = displayMode === 'wireframe'
@@ -260,6 +272,7 @@ export default function GlassViewer({ plateUrl, surfaceUrl }: GlassViewerProps) 
 
     <div className="glass-viewer-stage" ref={containerRef}>
       <div className="viewer-corner viewer-corner-top">RUNE // MESH INSPECTOR</div>
+      {overlay}
       <div className="viewer-corner viewer-corner-bottom">XY PLATE · Z RELIEF · UNITS: MM</div>
       {loading && !error && <div className="viewer-message" role="status">LOADING 3D GEOMETRY…</div>}
       {error && <div className="viewer-message viewer-error" role="alert">{error}</div>}
@@ -286,6 +299,5 @@ export default function GlassViewer({ plateUrl, surfaceUrl }: GlassViewerProps) 
         onChange={event => setReliefFactor(Number(event.target.value))} />
       <output>{reliefFactor}×</output>
     </label>}
-    <p className="viewer-help">Drag to rotate · Scroll to zoom · Right-drag to pan. The mesh uses actual millimeter coordinates. Surface relief exaggeration changes only this viewer, never the exported geometry.</p>
   </section>
 }

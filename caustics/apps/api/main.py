@@ -19,6 +19,7 @@ import sys
 from uuid import uuid4
 
 from refinement_quality import enrich_refinement_report
+from tools.refinement_metric_report import summarize as summarize_refinement_metrics
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, model_validator
@@ -38,7 +39,7 @@ OPTIMIZER = ROOT / "build" / "optimize_image"
 RAYTRACER = ROOT / "forward_raytrace_image.py"
 REFINER = ROOT / "render_guided_refinement.py"
 REFINEMENT_PYTHON = os.environ.get("RUNE_REFINEMENT_PYTHON", sys.executable)
-BASELINE_RAYS = 10_000_000
+BASELINE_RAYS = 50_000_000
 ACTIVE_RUN: str | None = None
 RUN_TASKS: set[asyncio.Task] = set()
 
@@ -125,10 +126,11 @@ class DetectRequest(BaseModel):
 
 
 class RefineRequest(BaseModel):
-    iterations: int = Field(160, ge=5, le=500)
+    source_variant: str = Field('original', min_length=1, max_length=64)  # original, latest, or immutable archived ID
+    iterations: int = Field(160, ge=5, le=10000)
     max_delta_um: float = Field(10.0, ge=0.25, le=30.0, allow_inf_nan=False)
     correction_mode: Literal['coarse', 'fine', 'full'] = 'fine'
-    detector_pixels: Literal[128, 256, 512] = 256
+    detector_pixels: Literal[256, 512] = 256
     samples_per_face: Literal[4, 9, 16] = 9
     face_samples: int = Field(0, ge=0, le=1_000_000)  # 0 = every triangle
     edge_weight: float = Field(1.0, ge=0.0, le=10.0, allow_inf_nan=False)
@@ -140,10 +142,14 @@ class RefineRequest(BaseModel):
 
 class StartRunRequest(BaseModel):
     target_id: str
+    # Phase 0: currently only the front face supports refractive optimization.
+    # Leave the face/component explicit so later object templates can extend it.
+    object_id: str | None = None
+    face_id: Literal["front"] = "front"
     columns: int = Field(128, ge=16, le=1024)
     rows: int = Field(176, ge=16, le=1024)
-    rays: int = Field(10_000_000, ge=10_000_000, le=1_000_000_000)
-    distance_m: float = Field(1.5, ge=0.25, le=10.0, allow_inf_nan=False)
+    rays: int = Field(50_000_000, ge=50_000_000, le=50_000_000)
+    distance_m: float = Field(1.5, ge=0.20, le=10.0, allow_inf_nan=False)
 
 
 class DiagnosticRequest(BaseModel):
@@ -197,6 +203,8 @@ def cli_arguments(settings: PreprocessSettings) -> list[str]:
 
 
 async def generate_target(project: Path, target_dir: Path, settings: PreprocessSettings, extra: list[str] | None = None, timeout: int = 90):
+    if not (project / "original.png").is_file():
+        raise HTTPException(409, "Attach an image to this project before preparing a target")
     target_dir.mkdir(parents=True, exist_ok=False)
     command = [sys.executable, str(PREPARE_SCRIPT), str(project / "original.png"),
                "--output", str(target_dir), *cli_arguments(settings)]
@@ -232,8 +240,48 @@ def health():
     return {"status": "ok", "application": "Rune Studio", "version": "0.5.0"}
 
 
-@app.post("/api/projects", status_code=201)
-async def create_project(file: UploadFile = File(...)):
+# Phase 0: a project owns an object before any source image has been attached.
+# Dimensions are the structural template's nominal dimensions, NOT the height
+# field or final backing thickness of a later optimized surface.
+CARD_TEMPLATE = "fused_silica_card"
+CARD_DIMENSIONS_MM = {"width": 63.5, "height": 88.9, "thickness": 3.0}
+
+
+class CreateObjectProjectRequest(BaseModel):
+    template_id: Literal["fused_silica_card"] = CARD_TEMPLATE
+    name: str = Field("Untitled Fused-Silica Card", min_length=1, max_length=120)
+
+
+def card_object(pid: str) -> dict:
+    return {
+        "id": f"optic-{pid}",
+        "name": "Fused-Silica Card",
+        "template_id": CARD_TEMPLATE,
+        "type": "optical_element",
+        "material": {"id": "fused_silica", "name": "Fused silica", "grade": None},
+        "dimensions_mm": dict(CARD_DIMENSIONS_MM),
+        "faces": [
+            {"id": "front", "name": "Front", "role": "unmodified"},
+            {"id": "back", "name": "Back", "role": "unmodified"},
+        ],
+    }
+
+
+def project_response(pid: str, meta: dict, directory: Path) -> dict:
+    """Read older image-centric projects without rewriting their metadata."""
+    original_present = (directory / "original.png").is_file()
+    object_record = meta.get("object") or card_object(pid)
+    return {
+        **meta,
+        "project_id": pid,
+        "template_id": meta.get("template_id", CARD_TEMPLATE),
+        "object": object_record,
+        "has_source": original_present,
+        "original_url": f"/api/projects/{pid}/original" if original_present else None,
+    }
+
+
+async def read_source_upload(file: UploadFile) -> Image.Image:
     raw = await file.read(MAX_UPLOAD_BYTES + 1)
     await file.close()
     if len(raw) > MAX_UPLOAD_BYTES:
@@ -246,24 +294,78 @@ async def create_project(file: UploadFile = File(...)):
                 raise HTTPException(413, "Image exceeds 20 megapixels")
             image = ImageOps.exif_transpose(opened)
             image.load()
-            image = image.convert("RGBA" if "A" in image.getbands() else "RGB")
+            return image.convert("RGBA" if "A" in image.getbands() else "RGB")
     except (UnidentifiedImageError, OSError, ValueError):
         raise HTTPException(415, "Invalid image file")
 
+
+@app.post("/api/projects/from-template", status_code=201)
+def create_blank_object_project(request: CreateObjectProjectRequest):
+    pid = uuid4().hex
+    directory = DATA / pid
+    directory.mkdir(parents=True, exist_ok=False)
+    metadata = {
+        "schema_version": 2,
+        "id": pid,
+        "name": request.name.strip() or "Untitled Fused-Silica Card",
+        "created_at": utc_now(),
+        "template_id": request.template_id,
+        "object": card_object(pid),
+        "source_id": None,
+    }
+    write_json(directory / "project.json", metadata)
+    return project_response(pid, metadata, directory)
+
+
+@app.post("/api/projects", status_code=201)
+async def create_project(file: UploadFile = File(...)):
+    """Legacy image-first entry remains supported for old clients."""
+    image = await read_source_upload(file)
     pid = uuid4().hex
     project = DATA / pid
-    project.mkdir(parents=True)
+    project.mkdir(parents=True, exist_ok=False)
     image.save(project / "original.png")
-    (project / "project.json").write_text(json.dumps({
-        "id": pid, "name": (file.filename or "Untitled")[:200],
-        "created_at": datetime.now(timezone.utc).isoformat(),
-    }, indent=2))
-    return {"project_id": pid, "original_url": f"/api/projects/{pid}/original"}
+    metadata = {
+        "schema_version": 2, "id": pid,
+        "name": (file.filename or "Untitled")[:120],
+        "created_at": utc_now(),
+        "template_id": CARD_TEMPLATE, "object": card_object(pid),
+        "source_id": None,
+    }
+    write_json(project / "project.json", metadata)
+    return project_response(pid, metadata, project)
+
+
+@app.post("/api/projects/{pid}/source", status_code=201)
+async def attach_first_source(pid: str, file: UploadFile = File(...)):
+    """Attach a first image without creating another project.
+
+    Additional source versions are intentionally deferred to the project
+    management phase; never overwrite original.png on an existing project.
+    """
+    directory = project_directory(pid)
+    if (directory / "original.png").exists():
+        raise HTTPException(409, "This project already has an image. Additional source versions are planned for Project Management; the existing source will not be overwritten.")
+    image = await read_source_upload(file)
+    # Atomic replace keeps the legacy preprocessing path usable.
+    temporary = directory / "source-upload.tmp.png"
+    image.save(temporary, format="PNG")
+    temporary.replace(directory / "original.png")
+    source_id = uuid4().hex
+    meta = read_json(directory / "project.json")
+    meta["source_id"] = source_id
+    meta["source_name"] = (file.filename or "Uploaded image")[:200]
+    meta["source_sha256"] = sha256_file(directory / "original.png")
+    write_json(directory / "project.json", meta)
+    return project_response(pid, meta, directory)
 
 
 @app.get("/api/projects/{pid}/original")
 def original_image(pid: str):
-    return FileResponse(project_directory(pid) / "original.png", media_type="image/png")
+    path = project_directory(pid) / "original.png"
+    if not path.is_file():
+        raise HTTPException(404, "This project does not have a source image yet")
+    return FileResponse(path, media_type="image/png")
 
 
 @app.post("/api/projects/{pid}/preview")
@@ -332,7 +434,7 @@ def list_projects():
             info = path / "project.json"
             if info.is_file():
                 data = read_json(info)
-                projects.append({**data, "original_url": f"/api/projects/{path.name}/original"})
+                projects.append(project_response(path.name, data, path))
     return sorted(projects, key=lambda item: item.get("created_at", ""), reverse=True)
 
 
@@ -340,7 +442,7 @@ def list_projects():
 def get_project(pid: str):
     project = project_directory(pid)
     meta = read_json(project / "project.json")
-    return {**meta, "project_id": pid, "original_url": f"/api/projects/{pid}/original"}
+    return project_response(pid, meta, project)
 
 
 @app.get("/api/projects/{pid}/targets")
@@ -463,6 +565,32 @@ async def run_engine(command: list[str], status: dict, path: Path, stage: str, t
 
 
 
+def target_geometry_mm(project: Path, target_id: str) -> tuple[float, float]:
+    """Frozen target dimensions, never mutable workspace defaults.
+
+    Legacy saved targets without target.json can use the prepare script's
+    settings.json.  Do not guess sizes for newly saved targets.
+    """
+    folder = project / 'targets' / target_id
+    target_file = folder / 'target.json'
+    if target_file.is_file():
+        settings = read_json(target_file).get('settings', {})
+    else:
+        settings_file = folder / 'settings.json'
+        settings = read_json(settings_file) if settings_file.is_file() else {}
+    import math
+    width = float(settings.get('width_mm', 63.5))
+    height = float(settings.get('height_mm', 88.9))
+    if not all(math.isfinite(v) and 0 < v <= 500 for v in (width, height)):
+        raise ValueError('Saved target physical dimensions are invalid')
+    return width, height
+
+
+def run_geometry_mm(status: dict) -> tuple[float, float]:
+    """Use immutable geometry saved when the run was generated."""
+    return float(status.get('width_mm', 63.5)), float(status.get('height_mm', 88.9))
+
+
 def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
     with path.open('rb') as f:
@@ -500,13 +628,16 @@ async def produce_projection(pid: str, target_id: str, run_dir: Path, status: di
     if expected_hash and sha256_file(density) != expected_hash:
         raise RuntimeError('Saved target density has changed since surface optimization')
 
+    width_mm, height_mm = run_geometry_mm(status)
     await run_engine([
         sys.executable, str(RAYTRACER),
         '--surface', str(surface), '--plate', str(plate),
         '--density', str(density), '--output', str(run_dir / 'comparison.png'),
         '--rays', str(rays), '--raw-output-dir', str(run_dir),
         '--image-pixels', '512', '--smooth-px', '0',
-        '--exposure-smoothing-px', '1.5', '--distance', str(status.get('distance_m', 1.5)),
+        '--exposure-smoothing-px', '0', '--distance', str(status.get('distance_m', 1.5)),
+        '--width-mm', str(width_mm), '--height-mm', str(height_mm),
+        '--n-glass', str(status.get('n_glass', 1.4585)),
     ], status, run_dir, 'forward ray tracing', timeout=raytrace_timeout(rays))
 
     expected = ('comparison.png', 'projection.png', 'target_irradiance.png',
@@ -538,7 +669,7 @@ async def regenerate_projection(pid: str, rid: str):
     path = DATA / pid / 'runs' / rid
     status = read_json(path / 'run.json')
     try:
-        await produce_projection(pid, status['target_id'], path, status, max(BASELINE_RAYS, int(status['rays'])))
+        await produce_projection(pid, status['target_id'], path, status, BASELINE_RAYS)
     except asyncio.CancelledError:
         status['projection_status'] = 'failed'
         status['projection_error'] = 'Projection rendering cancelled'
@@ -562,13 +693,23 @@ async def execute_run(pid: str, rid: str, target_id: str, columns: int, rows: in
     status["status"] = "running"
     write_json(meta_path, status)
     try:
+        width_mm, height_mm = run_geometry_mm(status)
         await run_engine([str(OPTIMIZER), str(DATA / pid / "targets" / target_id / "density.txt"),
-                          str(path), str(columns), str(rows), str(distance_m)], status, path,
+                          str(path), str(columns), str(rows), str(distance_m),
+                          str(width_mm), str(height_mm)], status, path,
                          "optimal transport + surface optimization", timeout=7200)
         for name in ("optimized_surface.obj", "optimized_plate.obj", "optimized_plate.stl"):
             if not (path / name).is_file():
                 raise RuntimeError(f"Optimization did not create {name}")
-        await produce_projection(pid, target_id, path, status, max(BASELINE_RAYS, rays))
+        # Official generation baseline: independent forward-only exact-flux model.
+        # Optional 50M-ray image is rendered only when explicitly requested.
+        try:
+            await asyncio.to_thread(build_original_flux, path)
+            status['flux_status'] = 'ready'
+            status['flux_error'] = None
+        except Exception as exc:
+            status['flux_status'] = 'failed'
+            status['flux_error'] = str(exc)
         status["status"] = "complete"
         status["stage"] = "complete"
     except asyncio.CancelledError:
@@ -594,18 +735,23 @@ async def start_run(pid: str, request: StartRunRequest):
     target_id = item_id(request.target_id)
     if not (project / "targets" / target_id / "density.txt").is_file():
         raise HTTPException(404, "Saved target not found")
+    expected_object_id = card_object(pid)["id"]
+    if request.object_id is not None and request.object_id != expected_object_id:
+        raise HTTPException(422, "The selected object does not belong to this project")
     if ACTIVE_RUN is not None:
         raise HTTPException(409, "Another Rune Studio optimization is already running")
     if not OPTIMIZER.is_file():
         raise HTTPException(409, "Optimizer not built; run cmake --build build --target optimize_image -j2")
-    if not RAYTRACER.is_file():
-        raise HTTPException(409, "Missing forward_raytrace_image.py in caustics root")
+    width_mm, height_mm = target_geometry_mm(project, target_id)
     rid = uuid4().hex
     path = project / "runs" / rid
     path.mkdir(parents=True)
     write_json(path / "run.json", {"id": rid, "target_id": target_id,
+        "object_id": expected_object_id, "face_id": request.face_id,
+        "design_mode": "refractive_projection",
         "status": "queued", "stage": "queued", "columns": request.columns,
         "rows": request.rows, "rays": request.rays, "distance_m": request.distance_m,
+        "width_mm": width_mm, "height_mm": height_mm, "n_glass": 1.4585,
         "optimization_density_sha256": sha256_file(project / "targets" / target_id / "density.txt"),
         "projection_status": "pending",
         "created_at": utc_now(), "updated_at": utc_now(), "log": ""})
@@ -643,6 +789,77 @@ def cancel_run(pid: str, rid: str):
         # A single active run is enforced for this local prototype.
         task.cancel()
     return {"cancel_requested": True}
+
+
+# Official, deterministic generation score. Historical 50M-ray assets are
+# never replaced: these images have their own names and provenance.
+ORIGINAL_FLUX_TASKS: dict[str, asyncio.Task] = {}
+
+
+def original_flux_record(run: Path) -> dict | None:
+    from tools.flux_primary import cache_valid
+    return cache_valid(run / 'independent_flux_metrics', run)
+
+
+def build_original_flux(run: Path) -> dict:
+    from tools.flux_primary import evaluate
+    return evaluate(run, run / 'independent_flux_metrics')
+
+
+def original_flux_data(pid: str, rid: str) -> dict:
+    path = run_directory(pid, rid)
+    record = original_flux_record(path)
+    task = ORIGINAL_FLUX_TASKS.get(f'{pid}:{rid}')
+    err_path = path / 'flux_metric_error.json'
+    status = ('ready' if record is not None else
+              'running' if task is not None and not task.done() else
+              'failed' if err_path.is_file() else 'not_started')
+    return {'status':status, 'score':record.get('score') if record else None,
+            'quality_index':record.get('quality_index') if record else None,
+            'pixels':record.get('pixels') if record else None,
+            'error':read_json(err_path).get('error') if status=='failed' else None}
+
+
+@app.get('/api/projects/{pid}/runs/{rid}/flux')
+def get_original_flux(pid: str, rid: str):
+    return original_flux_data(pid, rid)
+
+
+async def compute_original_flux(pid: str, rid: str):
+    path = run_directory(pid, rid)
+    try:
+        await asyncio.to_thread(build_original_flux, path)
+        (path / 'flux_metric_error.json').unlink(missing_ok=True)
+    except Exception as exc:
+        write_json(path / 'flux_metric_error.json', {'error':str(exc), 'updated_at':utc_now()})
+    finally:
+        ORIGINAL_FLUX_TASKS.pop(f'{pid}:{rid}', None)
+
+
+@app.post('/api/projects/{pid}/runs/{rid}/flux', status_code=202)
+async def start_original_flux(pid: str, rid: str):
+    path = run_directory(pid, rid)
+    if recovered_run_status(path).get('status') != 'complete':
+        raise HTTPException(409, 'Generate the optical surface before evaluating it')
+    if original_flux_record(path) is not None:
+        return original_flux_data(pid, rid)
+    key = f'{pid}:{rid}'
+    task = ORIGINAL_FLUX_TASKS.get(key)
+    if task is None or task.done():
+        (path / 'flux_metric_error.json').unlink(missing_ok=True)
+        task = asyncio.create_task(compute_original_flux(pid,rid))
+        ORIGINAL_FLUX_TASKS[key] = task
+    return {'status':'running'}
+
+
+@app.get('/api/projects/{pid}/runs/{rid}/flux/projection.png')
+def original_flux_image(pid: str, rid: str):
+    path = run_directory(pid,rid)
+    if original_flux_record(path) is None:
+        raise HTTPException(404, 'Current original flux projection unavailable')
+    result = FileResponse(path / 'independent_flux_metrics' / 'projection.png', media_type='image/png')
+    result.headers['Cache-Control'] = 'no-store'
+    return result
 
 
 @app.post("/api/projects/{pid}/runs/{rid}/render-projection", status_code=202)
@@ -745,6 +962,9 @@ async def execute_diagnostic(pid: str, rid: str, did: str):
             "--rays", str(meta["rays"]), "--smooth-px", str(meta["smooth_px"]),
             "--image-pixels", str(meta["image_pixels"]),
             "--distance", str(run.get("distance_m", 1.5)), "--seed", "7",
+            "--width-mm", str(run_geometry_mm(run)[0]),
+            "--height-mm", str(run_geometry_mm(run)[1]),
+            "--n-glass", str(run.get("n_glass", 1.4585)),
             "--exposure-smoothing-px", "1.5"]
         proc = await asyncio.create_subprocess_exec(*cmd, cwd=str(ROOT),
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
@@ -892,7 +1112,8 @@ def read_refinement_state(folder: Path) -> dict:
     return state
 
 
-async def execute_refinement(pid: str, rid: str, job_id: str, request: RefineRequest):
+async def execute_refinement(pid: str, rid: str, job_id: str, request: RefineRequest,
+                             starting_folder: Path | None, starting_variant_id: str):
     global ACTIVE_RUN
     run = DATA / pid / 'runs' / rid
     folder = run / 'refinement'
@@ -914,6 +1135,10 @@ async def execute_refinement(pid: str, rid: str, job_id: str, request: RefineReq
             '--raytracer', str(RAYTRACER), '--output-dir', str(folder),
             '--columns', str(meta['columns']), '--rows', str(meta['rows']),
             '--distance', str(meta.get('distance_m', 1.5)),
+            '--width-m', str(run_geometry_mm(meta)[0] * 0.001),
+            '--height-m', str(run_geometry_mm(meta)[1] * 0.001),
+            '--n-glass', str(meta.get('n_glass', 1.4585)),
+            '--renderer', 'flux', '--flux-backend', 'numba',
             '--iterations', str(request.iterations),
             '--learning-rate', str(request.learning_rate),
             '--early-stop-patience', str(request.early_stop_patience),
@@ -922,12 +1147,16 @@ async def execute_refinement(pid: str, rid: str, job_id: str, request: RefineReq
             '--face-samples', str(request.face_samples),
             '--correction-mode', request.correction_mode,
             '--detector-pixels', str(request.detector_pixels),
+            '--validation-pixels', str(request.detector_pixels),
             '--samples-per-face', str(request.samples_per_face),
             '--edge-weight', str(request.edge_weight),
             '--training-sigma', str(request.training_sigma),
             '--validation-levels', '1000000,5000000,10000000',
             '--validation-seeds', '7,19,31,43,59',
-            '--publish-rays', str(BASELINE_RAYS)]
+            '--publish-rays', '0']
+        if starting_folder is not None:
+            cmd.extend(['--start-surface', str(starting_folder/'refined_surface.obj'),
+                        '--start-plate', str(starting_folder/'refined_plate.obj')])
         job['status'] = 'running'
         job['updated_at'] = utc_now()
         write_json(folder / 'job.json', job)
@@ -937,25 +1166,30 @@ async def execute_refinement(pid: str, rid: str, job_id: str, request: RefineReq
 
         async def collect():
             assert proc is not None and proc.stdout is not None
-            while True:
-                line = await proc.stdout.readline()
-                if not line:
-                    break
-                msg = line.decode('utf-8', errors='replace')
-                job['log'] = (job.get('log', '') + msg)[-10000:]
-                match = re.search(r'Refinement step (\d+)/(\d+)', msg)
-                if match:
-                    job['progress_percent'] = 70.0 * int(match[1]) / max(1, int(match[2]))
-                if msg.startswith('  detail '):
-                    job['validation_pairs_done'] = min(7, job.get('validation_pairs_done', 0) + 1)
-                    job['progress_percent'] = 70.0 + 3.5 * job['validation_pairs_done']
-                if msg.startswith('Validated candidate:'):
-                    job['progress_percent'] = 95.0
-                job['updated_at'] = utc_now()
-                write_json(folder / 'job.json', job)
+            # Full append-only console belongs to this immutable experiment
+            # folder; job.json deliberately retains only its recent status tail.
+            log_path = folder / 'refinement_console.log'
+            with log_path.open('ab', buffering=0) as console:
+                while True:
+                    line = await proc.stdout.readline()
+                    if not line:
+                        break
+                    console.write(line)
+                    msg = line.decode('utf-8', errors='replace')
+                    job['log'] = (job.get('log', '') + msg)[-10000:]
+                    match = re.search(r'Refinement step (\d+)/(\d+)', msg)
+                    if match:
+                        job['progress_percent'] = 70.0 * int(match[1]) / max(1, int(match[2]))
+                    if msg.startswith('  detail '):
+                        job['validation_pairs_done'] = min(7, job.get('validation_pairs_done', 0) + 1)
+                        job['progress_percent'] = 70.0 + 3.5 * job['validation_pairs_done']
+                    if msg.startswith('Validated candidate:'):
+                        job['progress_percent'] = 95.0
+                    job['updated_at'] = utc_now()
+                    write_json(folder / 'job.json', job)
             return await proc.wait()
 
-        rc = await asyncio.wait_for(collect(), timeout=6 * 3600)
+        rc = await asyncio.wait_for(collect(), timeout=max(6 * 3600, request.iterations * 12))
         if rc != 0:
             raise RuntimeError(f'Refinement process failed (code {rc}): {job.get("log", "")[-1300:]}')
         result = read_json(folder / 'refinement.json')
@@ -963,6 +1197,26 @@ async def execute_refinement(pid: str, rid: str, job_id: str, request: RefineReq
                     'original_plate': sha256_file(plate), 'density': sha256_file(density)}
         if result.get('source_hashes') != expected:
             raise RuntimeError('Refinement source provenance check failed')
+        if starting_folder is not None:
+            parent_hashes = {'surface':sha256_file(starting_folder/'refined_surface.obj'),
+                             'plate':sha256_file(starting_folder/'refined_plate.obj')}
+            if result.get('starting_source_hashes') != parent_hashes:
+                raise RuntimeError('Continuation source provenance check failed')
+        # After all independent MC checks have completed, compute the official
+        # unsmoothed deterministic flux score. A scoring error must not discard
+        # a successfully optimized surface or its independent validation.
+        try:
+            from tools.flux_primary import evaluate as evaluate_flux_primary
+            await asyncio.to_thread(evaluate_flux_primary, run,
+                folder / 'independent_flux_metrics', folder / 'refined_plate.obj')
+            job['flux_score_status'] = 'ready'
+            (folder / 'flux_metric_error.json').unlink(missing_ok=True)
+        except Exception as exc:
+            job['flux_score_status'] = 'failed'
+            write_json(folder / 'flux_metric_error.json', {'error':str(exc), 'updated_at':utc_now()})
+        result['source_variant_id'] = starting_variant_id
+        result['comparison_reference'] = ('original OT/Ceres and selected parent' if starting_folder is not None
+                                           else 'original OT/Ceres')
         job['accepted'] = bool(result['accepted'])
         job['report'] = result
         job['status'] = 'complete'
@@ -998,10 +1252,10 @@ async def start_refinement(pid: str, rid: str, request: RefineRequest):
     columns, rows = int(meta.get('columns', 0)), int(meta.get('rows', 0))
     if columns * rows > 400_000:
         raise HTTPException(422, 'Experimental refinement currently supports up to 400,000 surface vertices')
-    face_count = 2 * (columns - 1) * (rows - 1)
-    chosen_faces = min(face_count, request.face_samples) if request.face_samples else face_count
-    if chosen_faces * request.samples_per_face > 3_000_000:
-        raise HTTPException(422, 'Too many training ray samples for CPU refinement. Choose 4 samples per face or a smaller surface; the original mesh is unaffected.')
+    # The production Update 1C path below explicitly uses --renderer flux.
+    # --samples-per-face remains a backward-compatible CLI argument but is
+    # ignored by exact triangle/pixel overlap. Do not apply the old 3M-ray
+    # splatting safety cap; it incorrectly blocks valid flux runs.
     if ACTIVE_RUN is not None:
         raise HTTPException(409, 'Another Rune Studio computation is active')
     if not REFINER.is_file():
@@ -1013,13 +1267,24 @@ async def start_refinement(pid: str, rid: str, request: RefineRequest):
         if not (run / fname).is_file():
             raise HTTPException(404, f'Missing baseline mesh: {fname}')
     folder = refinement_directory(pid, rid)
+    chosen = request.source_variant
+    if chosen != 'original' and request.correction_mode != 'full':
+        raise HTTPException(422, 'Refine from selected surface requires FULL correction detail so the initial geometry can be restored exactly')
+    starting_folder = None
+    if chosen != 'original':
+        # variant_folder validates archived IDs and rejects path traversal.
+        starting_folder = variant_folder(pid, rid, chosen)
+        if not all((starting_folder / f).is_file() for f in VARIANT_GEOMETRY):
+            raise HTTPException(409, 'Selected refinement has no complete surface and plate to continue from')
+        candidate_state = read_refinement_state(starting_folder)
+        if candidate_state.get('status') != 'complete':
+            raise HTTPException(409, 'Selected refinement must be complete before continuing from it')
+    previous_folder = None
     if folder.exists() and (folder / 'job.json').is_file():
         previous = read_refinement_state(folder)
         if previous.get('status') in ('running', 'queued'):
             raise HTTPException(409, 'A refinement is already active for this surface')
-        # Archive complete/rejected/failed attempts instead of forcing a
-        # costly Ceres rerun or deleting experimental results. The latest
-        # refinement remains at the existing stable API/Inspect path.
+        # Archive all previous attempts, including failed jobs and unverified geometry.
         history = run / 'refinement_history'
         history.mkdir(exist_ok=True)
         previous_id = previous.get('job_id') or uuid4().hex
@@ -1027,18 +1292,26 @@ async def start_refinement(pid: str, rid: str, request: RefineRequest):
         if destination.exists():
             destination = history / (previous_id + '_' + uuid4().hex[:8])
         folder.rename(destination)
-        # A preferred 'latest' points to this exact experiment, not whichever
-        # experiment happens to become newest next.
+        previous_folder = destination
+        # 'latest' is an alias. Resolve it to a stable archived ID before the
+        # next job creates a new latest folder.
+        if chosen == 'latest':
+            starting_folder = destination
+            chosen = destination.name
         pref_file = run / 'preferred_variant.json'
         if pref_file.is_file() and read_json(pref_file).get('variant_id') == 'latest':
             write_json(pref_file, {'variant_id':destination.name, 'updated_at':utc_now()})
+    if request.source_variant == 'latest' and previous_folder is None:
+        raise HTTPException(409, 'No prior latest refinement is available to continue')
     folder.mkdir(parents=True, exist_ok=True)
     job_id = uuid4().hex
     write_json(folder / 'job.json', {'status': 'queued', 'job_id': job_id,
         'created_at': utc_now(), 'updated_at': utc_now(), 'log': '',
+        'source_variant_id': chosen,
+        'source_description': 'Original OT/Ceres surface' if chosen == 'original' else 'Saved refinement '+chosen,
         'progress_percent': 0.0, 'accepted': False, 'error': None})
     ACTIVE_RUN = job_id
-    task = asyncio.create_task(execute_refinement(pid, rid, job_id, request))
+    task = asyncio.create_task(execute_refinement(pid, rid, job_id, request, starting_folder, chosen))
     RUN_TASKS.add(task)
     task.add_done_callback(RUN_TASKS.discard)
     return {'status': 'queued', 'job_id': job_id}
@@ -1049,17 +1322,48 @@ def get_refinement(pid: str, rid: str):
     return read_refinement_state(refinement_directory(pid, rid))
 
 
+@app.get('/api/projects/{pid}/runs/{rid}/refinement/log')
+def get_refinement_log(pid: str, rid: str, offset: int = 0):
+    """Read bounded, incremental console output without truncating old steps.
+
+    A previous refinement is archived with its complete log when another starts.
+    Old runs without a separate console file still display their job.json tail.
+    """
+    if offset < 0:
+        raise HTTPException(422, 'Log offset cannot be negative')
+    folder = refinement_directory(pid, rid)
+    log_path = folder / 'refinement_console.log'
+    if log_path.is_file():
+        total = log_path.stat().st_size
+        position = min(offset, total)
+        with log_path.open('rb') as stream:
+            stream.seek(position)
+            chunk = stream.read(128 * 1024)
+            if position + len(chunk) < total:
+                boundary = chunk.rfind(b'\n')
+                if boundary >= 0:
+                    chunk = chunk[:boundary + 1]
+        return {'text':chunk.decode('utf-8', errors='replace'),
+                'next_offset':position + len(chunk), 'total_bytes':total}
+    # Backward-compatible fallback for historical runs (status tail only).
+    legacy = read_refinement_state(folder).get('log', '').encode('utf-8')
+    position = min(offset, len(legacy))
+    return {'text':legacy[position:position + 128 * 1024].decode('utf-8', errors='replace'),
+            'next_offset':min(len(legacy), position + 128 * 1024), 'total_bytes':len(legacy)}
+
+
 @app.get('/api/projects/{pid}/runs/{rid}/refinement/assets/{filename}')
 def refinement_asset(pid: str, rid: str, filename: str):
-    # Only publish the accepted candidate, never an unvalidated trial.
+    # Complete saved geometry is accessible regardless of historical ray confirmation.
     allowed = {'refined_surface.obj', 'refined_plate.obj', 'refined_plate.stl',
                'projection.png', 'difference.png', 'target_irradiance.png', 'metrics.json'}
     if filename not in allowed:
         raise HTTPException(404, 'Refinement asset not found')
     folder = refinement_directory(pid, rid)
     state = read_refinement_state(folder)
-    if state.get('status') != 'complete' or not state.get('accepted'):
-        raise HTTPException(409, 'No accepted refined surface is available')
+    if state.get('status') != 'complete' or not all(
+        (folder/n).is_file() for n in ('refined_surface.obj','refined_plate.obj','refined_plate.stl')):
+        raise HTTPException(409, 'No complete refined geometry is available')
     path = folder / ('final_render' if filename.endswith(('.png', '.json')) else '') / filename
     if not path.is_file():
         raise HTTPException(404, 'Refinement asset unavailable')
@@ -1088,8 +1392,8 @@ def variant_folder(pid: str, rid: str, vid: str) -> Path:
 
 
 def candidate_render_path(folder: Path) -> Path | None:
-    # Prefer the 10M clean baseline image. Earlier rejected results often have
-    # only a saved 10M independent-validation image; never mislabel its count.
+    # Prefer the explicit Inspect render. Older variants may have only 10M
+    # validation images; the UI checks metrics.rays before declaring a 50M baseline ready.
     for image_folder in (folder / 'inspect_render', folder / 'final_render'):
         if (image_folder / 'projection.png').is_file():
             return image_folder
@@ -1166,12 +1470,89 @@ def set_preferred_variant(pid: str, rid: str, body: PreferredVariantRequest):
     return {'preferred_variant':vid}
 
 
+# The 1C training renderer is not used to compute these metrics. Each saved
+# variant receives an independent 1B projected-triangle flux comparison, cached
+# with source hashes. No project geometry or optimization report is mutated.
+FLUX_METRIC_TASKS: dict[str, asyncio.Task] = {}
+
+
+def independent_flux_record(run: Path, candidate_folder: Path) -> dict | None:
+    from tools.flux_primary import cache_valid
+    return cache_valid(candidate_folder / 'independent_flux_metrics', run,
+                       candidate_folder / 'refined_plate.obj')
+
+
+def variant_performance_data(pid: str, rid: str, vid: str) -> dict:
+    run = run_directory(pid, rid)
+    folder = variant_folder(pid, rid, vid)
+    report_file = folder / 'refinement.json'
+    if not report_file.is_file():
+        return {'status':'unavailable', 'message':'This attempt has no completed evaluation.', 'metrics':None}
+    report = enrich_refinement_report(read_json(report_file))
+    record = independent_flux_record(run, folder) if (folder / 'refined_plate.obj').is_file() else None
+    key = f'{pid}:{rid}:{vid}'
+    working = FLUX_METRIC_TASKS.get(key)
+    if record is not None:
+        status = 'ready'
+    elif working is not None and not working.done():
+        status = 'running'
+    elif (folder / 'flux_metric_error.json').is_file():
+        status = 'failed'
+    else:
+        status = 'not_started'
+    error = read_json(folder / 'flux_metric_error.json').get('error') if status == 'failed' else None
+    return {'status':status, 'error':error,
+            'metrics':summarize_refinement_metrics(report, record),
+            'source_variant_id': report.get('source_variant_id', 'original')}
+
+
+@app.get('/api/projects/{pid}/runs/{rid}/variants/{vid}/performance')
+def get_variant_performance(pid: str, rid: str, vid: str):
+    return variant_performance_data(pid, rid, vid)
+
+
+async def compute_variant_flux(pid: str, rid: str, vid: str):
+    run = run_directory(pid, rid)
+    folder = variant_folder(pid, rid, vid)
+    try:
+        from tools.flux_primary import evaluate
+        # Candidate and original use identical target, detector and illumination.
+        await asyncio.to_thread(evaluate, run, folder / 'independent_flux_metrics',
+                                folder / 'refined_plate.obj')
+        (folder / 'flux_metric_error.json').unlink(missing_ok=True)
+    except Exception as exc:
+        write_json(folder / 'flux_metric_error.json', {'error':str(exc), 'updated_at':utc_now()})
+    finally:
+        FLUX_METRIC_TASKS.pop(f'{pid}:{rid}:{vid}', None)
+
+
+@app.post('/api/projects/{pid}/runs/{rid}/variants/{vid}/performance', status_code=202)
+async def start_variant_performance(pid: str, rid: str, vid: str):
+    folder = variant_folder(pid, rid, vid)
+    if not all((folder / name).is_file() for name in VARIANT_GEOMETRY):
+        raise HTTPException(409, 'Selected refinement has no complete geometry')
+    run = run_directory(pid, rid)
+    if independent_flux_record(run, folder) is not None:
+        return variant_performance_data(pid, rid, vid)
+    key = f'{pid}:{rid}:{vid}'
+    task = FLUX_METRIC_TASKS.get(key)
+    if task is None or task.done():
+        (folder / 'flux_metric_error.json').unlink(missing_ok=True)
+        task = asyncio.create_task(compute_variant_flux(pid, rid, vid))
+        FLUX_METRIC_TASKS[key] = task
+    return {'status':'running', 'message':'Computing independent deterministic flux comparison'}
+
+
 @app.get('/api/projects/{pid}/runs/{rid}/variants/{vid}/assets/{filename}')
 def variant_asset(pid: str, rid: str, vid: str, filename: str):
     if filename not in VARIANT_GEOMETRY | VARIANT_IMAGES:
         raise HTTPException(404, 'Asset not found')
     folder = variant_folder(pid, rid, vid)
-    if filename in VARIANT_GEOMETRY:
+    if filename == 'flux_projection.png':
+        if independent_flux_record(run_directory(pid, rid), folder) is None:
+            raise HTTPException(404, 'Current independent flux image unavailable')
+        path = folder / 'independent_flux_metrics' / 'projection.png'
+    elif filename in VARIANT_GEOMETRY:
         path = folder / filename
     else:
         output = candidate_render_path(folder)
@@ -1205,7 +1586,10 @@ async def render_variant(pid: str, rid: str, vid: str, rays: int):
             '--plate', str(folder/'refined_plate.obj'), '--density', str(density),
             '--output', str(destination/'comparison.png'), '--rays', str(rays),
             '--raw-output-dir', str(destination), '--image-pixels', '512', '--smooth-px','0',
-            '--exposure-smoothing-px','1.5', '--distance',str(meta.get('distance_m',1.5)),
+            '--exposure-smoothing-px','0', '--distance',str(meta.get('distance_m',1.5)),
+            '--width-mm', str(run_geometry_mm(meta)[0]),
+            '--height-mm', str(run_geometry_mm(meta)[1]),
+            '--n-glass', str(meta.get('n_glass', 1.4585)),
             cwd=str(ROOT), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
             start_new_session=True)
         stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=raytrace_timeout(rays))

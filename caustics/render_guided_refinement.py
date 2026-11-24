@@ -43,6 +43,50 @@ def read_mesh(path: Path):
     return np.asarray(vertices, dtype=np.float64) * 1e-3, np.asarray(faces, dtype=np.int64)
 
 
+def initialize_from_saved_surface(torch, parameters, corrected, original_surface, original_plate_top, starting_surface,
+                                  faces, start_faces, columns, rows, max_delta_um):
+    """Invert the full-grid tanh parameterization at a saved candidate.
+
+    The *original* plate is always the physical reference and the displacement
+    bound is never reset by a continuation. Only full-grid correction mode can
+    exactly represent an arbitrary saved candidate; never approximate a parent
+    surface with a coarse control grid and call it a continuation.
+    """
+    if parameters.numel() != columns * rows:
+        raise ValueError('Continuation requires FULL (each vertex) correction detail')
+    if original_surface.shape != starting_surface.shape or not np.array_equal(faces, start_faces):
+        raise ValueError('Starting candidate mesh topology differs from the original run')
+    if not np.allclose(original_surface[:, :2], starting_surface[:, :2], atol=1e-10, rtol=0):
+        raise ValueError('Starting candidate XY coordinates differ from the original run; height-only refinement cannot continue it')
+    displacement = starting_surface[:, 2] - original_surface[:, 2]
+    if not np.isfinite(displacement).all():
+        raise ValueError('Starting candidate has invalid vertex heights')
+    expected = original_plate_top + displacement
+    if abs(float(expected.min() - original_plate_top.min())) > 5e-10:
+        raise ValueError('Starting candidate has a different plate height datum; continuation would alter its geometry')
+    yy, xx = np.indices((rows, columns))
+    mask = (np.minimum(yy, rows - 1 - yy).clip(0, 2) / 2 *
+            np.minimum(xx, columns - 1 - xx).clip(0, 2) / 2).reshape(-1)
+    bound = max_delta_um * 1e-6 * mask
+    # Trust bounds remain relative to the original OT/Ceres surface, not the
+    # selected parent. A parent beyond them must fail with a clear instruction.
+    if np.any(np.abs(displacement) > bound + 5e-11):
+        required = float(np.max(np.abs(displacement[mask > 0]) / mask[mask > 0]) * 1e6) if np.any(mask > 0) else 0.
+        raise ValueError(f'Saved candidate exceeds the original-surface height correction limit; choose max height correction greater than {required:.5g} µm (within the 30 µm cap)')
+    if np.any((mask == 0) & (np.abs(displacement) > 5e-11)):
+        raise ValueError('Starting candidate changes anchored boundary heights')
+    values = np.zeros_like(displacement)
+    interior = mask > 0
+    values[interior] = np.arctanh(np.clip(displacement[interior] / bound[interior], -1+1e-9, 1-1e-9))
+    with torch.no_grad():
+        parameters.copy_(torch.as_tensor(values.reshape(parameters.shape), dtype=parameters.dtype))
+        actual = corrected().cpu().numpy()
+    error_m = float(np.max(np.abs(actual - expected)))
+    if error_m > 5e-10:
+        raise ValueError(f'Could not restore saved candidate exactly (max Z mismatch {error_m*1e6:.5g} µm); no optimization was started')
+    return error_m
+
+
 def read_density(path: Path):
     with path.open(encoding="utf-8") as src:
         n = int(src.readline())
@@ -95,7 +139,6 @@ def export_candidate(original_surface, original_plate, z_new, folder, columns, r
         raise ValueError("Refined heights contain invalid values")
     surface_vertices[:, 2] = z_new
     new_sag = float(z_new.max() - z_new.min())
-    new_total = backing_m + new_sag
     plate_vertices[:count, 2] = backing_m + (z_new - z_new.min())
     # The original plate includes an optional outer collar. Its top perimeter
     # vertices are located immediately after the 2*N optical vertices.
@@ -104,7 +147,9 @@ def export_candidate(original_surface, original_plate, z_new, folder, columns, r
     if extra not in (0, 2*perimeter):
         raise ValueError("Unexpected plate collar layout: cannot safely export refined solid")
     if extra:
-        plate_vertices[2*count:2*count+perimeter, 2] = new_total
+        # The collar is lower than or level with the designed optical face.
+        # Keep it at the minimum optical height so surface relief is exposed.
+        plate_vertices[2*count:2*count+perimeter, 2] = backing_m
     # Flat backing and sidewalls are unchanged; top optical relief is updated.
     folder.mkdir(parents=True, exist_ok=True)
     write_obj(folder / "refined_surface.obj", surface_vertices, faces)
@@ -328,8 +373,9 @@ def independently_raytrace(args, surface: Path, plate: Path, output_dir: Path,
         '--surface', str(surface), '--plate', str(plate), '--density', str(density),
         '--output', str(output_dir/'comparison.png'), '--raw-output-dir', str(output_dir),
         '--rays', str(rays), '--smooth-px', '0',
-        '--distance', str(args.distance), '--pixels', '256', '--image-pixels', '512',
-        '--seed', str(seed), '--exposure-smoothing-px', '1.5',
+        '--distance', str(args.distance), '--pixels', str(args.validation_pixels),
+        '--image-pixels', str(max(512, args.validation_pixels)),
+        '--seed', str(seed), '--exposure-smoothing-px', '0',
         '--width-mm', str(args.width_m*1000), '--height-mm', str(args.height_m*1000),
         '--n-glass', str(args.n_glass)]
     subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
@@ -410,10 +456,50 @@ def evaluate_convergence(args, surface, plate, candidate_surface, candidate_plat
             'checks': comparisons, 'quality': quality}
 
 
+
+
+def candidate_is_publishable(geometry, folder):
+    """Only complete, valid geometry controls availability, not optical scores."""
+    required=('refined_surface.obj','refined_plate.obj','refined_plate.stl')
+    if any(not (folder/n).is_file() or (folder/n).stat().st_size==0 for n in required):
+        raise ValueError('Incomplete refined geometry; cannot publish the candidate')
+    backing=float(geometry['minimum_backing_mm'])
+    if not np.isfinite(backing) or backing < 3.0 - 1e-6:
+        raise ValueError('Invalid minimum backing geometry')
+    return True
+
+
+def verification_unavailable(args, reason, status):
+    return {'accepted':False,'status':status,'reason':reason,
+            'comparison_levels':[int(x) for x in args.validation_levels.split(',')],
+            'high_ray_seeds':[int(x) for x in args.validation_seeds.split(',')],
+            'mean_high_detail_improvement':0.0,'min_high_detail_improvement':0.0,
+            'checks':[],'quality':quality_from_checks([])}
+
+
+def run_informational_ray_verification(args, reference_surface, reference_plate,
+                                      candidate_surface, candidate_plate, density,
+                                      folder, has_change):
+    """Preserve paired ray-tracing evidence, never use it to veto exported geometry."""
+    if not has_change:
+        return verification_unavailable(args,'No measurable surface change; validation not informative.','not_run')
+    try:
+        result=evaluate_convergence(args,reference_surface,reference_plate,
+                                    candidate_surface,candidate_plate,density,folder)
+        result['status']='completed'
+        return result
+    except Exception as exc:
+        reason=f'{type(exc).__name__}: {exc}'
+        print(f'Independent ray verification unavailable: {reason}; geometry remains available',flush=True)
+        return verification_unavailable(args,reason,'error')
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--surface',type=Path,required=True)
     p.add_argument('--plate',type=Path,required=True)
+    p.add_argument('--start-surface',type=Path,default=None,help='Saved refinement to resume, keeping original-surface bounds')
+    p.add_argument('--start-plate',type=Path,default=None,help='Matching full plate of the saved refinement')
     p.add_argument('--density',type=Path,required=True)
     p.add_argument('--raytracer',type=Path,default=Path(__file__).with_name('forward_raytrace_image.py'))
     p.add_argument('--output-dir',type=Path,required=True)
@@ -424,11 +510,21 @@ def main():
     p.add_argument('--height-m',type=float,default=0.0889)
     p.add_argument('--n-glass',type=float,default=1.4585)
     p.add_argument('--iterations',type=int,default=160)
+    p.add_argument('--renderer',choices=('flux','sampled'),default='flux',
+                   help='1C exact differentiable triangle-flux renderer (default), or legacy sampled splat')
+    p.add_argument('--flux-backend',choices=('numba','torch'),default='numba')
+    p.add_argument('--flux-face-batch-size',type=int,default=1024)
+    p.add_argument('--flux-pixel-batch-size',type=int,default=8192)
+    p.add_argument('--flux-max-cells-per-face',type=int,default=16384)
+    p.add_argument('--flux-background-weight',type=float,default=0.5)
+    p.add_argument('--flux-feature-weight',type=float,default=2.0)
     p.add_argument('--face-samples',type=int,default=0,help='0=ALL faces (default); optional subset for experiments')
     p.add_argument('--face-batch-size',type=int,default=4096)
     p.add_argument('--samples-per-face',type=int,choices=(4,9,16),default=9)
     p.add_argument('--checkpoint',action=argparse.BooleanOptionalAction,default=True)
     p.add_argument('--detector-pixels',type=int,choices=(128,256,512),default=256)
+    p.add_argument('--validation-pixels',type=int,choices=(128,256,512),default=256,
+                   help='Independent Monte Carlo metric grid; does not modify training geometry')
     p.add_argument('--correction-mode',choices=('coarse','fine','full'),default='fine')
     p.add_argument('--control-columns',type=int,default=None)
     p.add_argument('--control-rows',type=int,default=None)
@@ -456,19 +552,32 @@ def main():
     p.add_argument('--publish-rays',type=int,default=10000000)
     p.add_argument('--seed',type=int,default=7)
     args=p.parse_args()
+    if (args.start_surface is None) != (args.start_plate is None):
+        p.error('Supply both --start-surface and --start-plate, or neither')
+    if args.start_surface is not None and args.correction_mode != 'full':
+        p.error('Continuing from a saved candidate requires --correction-mode full')
+    if args.renderer=='flux' and args.training_sigma!=0:
+        p.error('--renderer flux requires --training-sigma 0: no artificial training blur')
+    if args.renderer=='flux' and args.flux_backend=='numba' and args.precision!='float64':
+        p.error('--flux-backend numba requires --precision float64')
     levels=[int(x) for x in args.validation_levels.split(',')]
     seeds=[int(x) for x in args.validation_seeds.split(',')]
     if not (16<=args.columns<=1024 and 16<=args.rows<=1024 and
-            1<=args.iterations<=500 and 0<=args.face_samples<=1000000 and
+            1<=args.iterations<=10000 and 0<=args.face_samples<=1000000 and
             128<=args.face_batch_size<=16384 and
+            32<=args.flux_face_batch_size<=16384 and
+            128<=args.flux_pixel_batch_size<=65536 and
+            4<=args.flux_max_cells_per_face<=262144 and
+            0<=args.flux_background_weight<=20 and
+            0<=args.flux_feature_weight<=20 and
             0<args.max_delta_um<=30 and 0<=args.training_sigma<=2 and
             0<=args.edge_weight<=10 and 0<args.minimum_learning_rate<=args.learning_rate<=0.5 and
             1<=args.max_backtracks<=20 and 1<=args.early_stop_patience<=100 and
             0<=args.min_height_step_um<=1 and 0<=args.relative_loss_tolerance<1 and
             0<=args.gradient_norm_tolerance<=10 and
             0<=args.gradient_check_probes<=8 and
-            0.25<=args.distance<=10 and args.width_m>0 and args.height_m>0 and
-            args.n_glass>1 and 10000<=args.publish_rays<=1000000000 and
+            0.20<=args.distance<=10 and args.width_m>0 and args.height_m>0 and
+            args.n_glass>1 and 0<=args.publish_rays<=1000000000 and
             len(levels)>=2 and levels==sorted(set(levels)) and all(1000<=x<=1000000000 for x in levels)
             and len(set(seeds))>=2 and args.min_detail_improvement>=0):
         p.error('Invalid refinement configuration')
@@ -482,21 +591,61 @@ def main():
             for chunk in iter(lambda:f.read(1024*1024),b''):h.update(chunk)
         return h.hexdigest()
     hashes={x:digest(pth) for x,pth in [('original_surface',args.surface),('original_plate',args.plate),('density',args.density)]}
+    start_hashes = ({'surface':digest(args.start_surface.resolve()),
+                     'plate':digest(args.start_plate.resolve())} if args.start_surface else None)
     started=time.perf_counter()
     v,f=read_mesh(args.surface)
     if len(v)>400000:
         raise ValueError('Experimental refinement limit is 400,000 vertices; original optimizer unaffected')
     samples=min(len(f), args.face_samples) if args.face_samples else len(f)
-    if samples*args.samples_per_face > 3_000_000:
+    if args.renderer=='sampled' and samples*args.samples_per_face > 3_000_000:
         raise ValueError('Training would exceed 3 million differentiable ray samples. Choose 4 samples/face or a smaller face subset; original mesh is unchanged.')
     density=read_density(args.density)
     plate_v,_=read_mesh(args.plate)
     if len(plate_v)<len(v):
         raise ValueError('Plate has fewer vertices than optical surface')
+    if not np.allclose(plate_v[:len(v), :2], v[:, :2], atol=1e-9, rtol=0):
+        raise ValueError('Plate/surface XY mismatch: physical geometry cannot be trusted')
+    aperture = np.array([args.width_m, args.height_m])
+    if np.any(v[:, :2] < -1e-7) or np.any(v[:, :2] > aperture + 1e-7):
+        raise ValueError('Source mesh exceeds configured physical aperture: check width/height metadata')
     top_z=plate_v[:len(v),2].copy()
-    torch, parameters, corrected, objective, render, base_z, target=build_refiner(args,v,f,density,top_z)
+    if args.renderer=='flux':
+        from optics.flux_refiner import build_flux_refiner
+        print('Training with exact differentiable triangle/pixel flux integration',flush=True)
+        builder=build_flux_refiner
+    else:
+        print('Legacy sampled-splat renderer explicitly selected',flush=True)
+        builder=build_refiner
+    torch, parameters, corrected, objective, render, base_z, target=builder(args,v,f,density,top_z)
+    initial_surface_error_m = None
+    if args.start_surface is not None:
+        parent_v, parent_faces = read_mesh(args.start_surface)
+        parent_plate_v, parent_plate_faces = read_mesh(args.start_plate)
+        original_plate_v, original_plate_faces = read_mesh(args.plate)
+        if (not np.array_equal(parent_plate_faces, original_plate_faces) or
+            parent_plate_v.shape != original_plate_v.shape or
+            not np.allclose(parent_plate_v[:, :2], original_plate_v[:, :2], atol=1e-10, rtol=0)):
+            raise ValueError('Starting candidate full plate has incompatible topology or XY coordinates')
+        expected_top = top_z + (parent_v[:, 2] - v[:, 2])
+        if not np.allclose(parent_plate_v[:len(v), 2], expected_top, atol=5e-10, rtol=0):
+            raise ValueError('Starting candidate plate does not match its saved optical surface')
+        initial_surface_error_m = initialize_from_saved_surface(
+            torch,parameters,corrected,v,top_z,parent_v,f,parent_faces,
+            args.columns,args.rows,args.max_delta_um)
+        print(f'Continuing from selected saved surface (geometry restored to '
+              f'{initial_surface_error_m*1e6:.6g} µm, original correction bounds preserved)',flush=True)
     def objective_at_parameters():
-        return objective(corrected())
+        try:
+            return objective(corrected())
+        except ValueError as exc:
+            # Invalid facet geometry during a rejected line-search trial is
+            # not a reason to terminate refinement: shrink the trial step.
+            # Baseline validity is still enforced by initial finite loss.
+            if args.renderer=='flux' and not torch.is_grad_enabled() and (
+                'facet' in str(exc).lower() or 'projected' in str(exc).lower()):
+                return (torch.tensor(float('inf'),dtype=parameters.dtype),{})
+            raise
 
     # The first baseline is exactly the unmodified Ceres surface. The
     # differentiable loss uses the same zero-parameter reference geometry.
@@ -554,6 +703,7 @@ def main():
                  'correction_mode':args.correction_mode,
                  'correction_parameters':int(parameters.numel()),
                  'max_absolute_correction_um':float(np.max(np.abs(new_surface_z-v[:,2]))*1e6),
+                 'max_change_from_start_um':float(np.max(np.abs(new_surface_z-(parent_v[:,2] if args.start_surface else v[:,2])))*1e6),
                  'attempted_iterations':optimization['attempted_iterations'],
                  'accepted_steps':optimization['accepted_steps'],
                  'declined_steps':optimization['declined_steps'],
@@ -561,29 +711,28 @@ def main():
                  'final_learning_rate':optimization['final_step_size'],
                  'min_accepted_height_step_um':optimization['min_accepted_height_step_um'],
                  'gradient_check':gradient_checks}
-    # Do not impose the old 0.1% surrogate-loss *gate*. Even a tiny but
-    # genuinely changed candidate is eligible for independent ray tracing.
-    # Skip identical geometry, where heavy validation cannot add information.
+    # A successfully exported geometrically valid candidate is always retained.
+    # Monte Carlo quality classifications are secondary verification, not gates.
+    accept=candidate_is_publishable(geometry,folder)
     nontrivial_change=convergence['max_absolute_correction_um'] >= 0.0001
     training_progress=best < initial - max(1e-13,abs(initial)*1e-11)
-    if nontrivial_change and training_progress:
-        print('Independent validation across increasing ray counts, with replicated highest-level seed', flush=True)
-        validation=evaluate_convergence(args,args.surface,args.plate,
-            folder/'refined_surface.obj',folder/'refined_plate.obj',args.density,folder)
-    else:
-        print('No meaningful geometry change was found; independent validation not run', flush=True)
-        validation={'accepted':False, 'reason':'Optimization produced no measurable changed surface; independent validation not run.',
-                    'comparison_levels':[int(x) for x in args.validation_levels.split(',')],
-                    'high_ray_seeds':seeds, 'mean_high_detail_improvement':0.0,
-                    'min_high_detail_improvement':0.0, 'checks':[],
-                    'quality':quality_from_checks([])}
-    accept=bool(validation['accepted'] and geometry['minimum_backing_mm']>=3.0-1e-6)
-    if accept:
-        print(f'Validated candidate: publishing {args.publish_rays:,} unsmoothed rays',flush=True)
-        publish=independently_raytrace(args,folder/'refined_surface.obj',
-            folder/'refined_plate.obj',folder/'final_render',args.density,args.publish_rays,args.seed)
-    else:
-        print('Candidate evaluated but not promoted by the optical quality index; original surface is unchanged',flush=True)
+    if nontrivial_change:
+        print('Independent ray-tracing verification (informational only)',flush=True)
+    validation=run_informational_ray_verification(
+        args,args.surface,args.plate,folder/'refined_surface.obj',
+        folder/'refined_plate.obj',args.density,folder,nontrivial_change)
+    continuation_validation=None
+    if args.start_surface is not None:
+        continuation_validation=run_informational_ray_verification(
+            args,args.start_surface,args.start_plate,folder/'refined_surface.obj',
+            folder/'refined_plate.obj',args.density,folder/'continuation_comparison',nontrivial_change)
+    if args.publish_rays > 0:
+        try:
+            independently_raytrace(args,folder/'refined_surface.obj',
+                folder/'refined_plate.obj',folder/'final_render',args.density,args.publish_rays,args.seed)
+        except Exception as exc:
+            print(f'Optional ray image unavailable: {type(exc).__name__}: {exc}',flush=True)
+    print('Valid refined surface saved and available regardless of ray-tracing verification.',flush=True)
     checks=validation['checks']
     default_check=(next((x for x in reversed(checks) if x['seed']==seeds[0]), checks[-1])
                    if checks else None)
@@ -596,26 +745,43 @@ def main():
         'independent_index_delta_points': quality_delta,
         'directions_agree': (bool(training_progress) == (quality_delta > 0))
                             if quality_delta is not None else None,
-        'training_objective': 'pixel MSE + edge gradient MSE + geometric/capture regularizers',
+         'training_objective': ('exact triangle overlap + pixel/feature/background/edge loss '
+                               '+ geometric/capture regularizers' if args.renderer=='flux'
+                               else 'sampled bilinear splat + pixel/edge/geometry loss'),
         'independent_objective': '45% edge correlation + 30% raw correlation + '
                                  '15% high-pass correlation + 10% light capture',
-        'note': 'The objectives are intentionally related but NOT identical. '
-                'Training uses a differentiable splat renderer; validation '
-                'uses independent unsmoothed ray traces.'
+        'note': ('Training uses differentiable triangle/pixel overlap; validation uses '
+                 'independent unsmoothed Monte Carlo. Perceptual scores are not '
+                 'automatically equivalent to true legibility.' if args.renderer=='flux'
+                 else 'Legacy sampled renderer versus independent Monte Carlo.')
     }
-    report={'accepted':bool(accept),'status':'accepted' if accept else 'rejected',
-            'note':validation['reason'] if not accept else 'Independent high-ray-count refinement improvement replicated across seeds.',
+    report={'accepted':bool(accept),'status':'accepted',
+            'acceptance_basis':'valid_complete_geometry',
+            'ray_tracing_verification':{'original_status':validation['status'],
+              'original_classification':(validation.get('quality') or {}).get('classification'),
+              'parent_status':continuation_validation.get('status') if continuation_validation else None,
+              'parent_classification':(continuation_validation.get('quality') or {}).get('classification') if continuation_validation else None},
+            'note':'Valid refined geometry saved; independent ray-tracing verification is informational.',
             'initial_surrogate_loss':initial,'best_surrogate_loss':best,
             'original':{'edge_correlation':before['edge'],'highpass_correlation':before['highpass'],
                         'corr_0_5':before['coarse'],'screen_ray_fraction':before['capture']},
             'candidate':{'edge_correlation':after['edge'],'highpass_correlation':after['highpass'],
                          'corr_0_5':after['coarse'],'screen_ray_fraction':after['capture']},
-            'validation':validation,'quality':quality,
+            'validation':validation,'continuation_validation':continuation_validation,
+            'starting_source_hashes':start_hashes,
+            'initial_continuation_geometry_error_um':(initial_surface_error_m*1e6 if initial_surface_error_m is not None else None),
+            'quality':quality,
             'training_evaluation_alignment':alignment,
             'convergence':convergence,
-            'settings':{'iterations':args.iterations,'max_delta_um':args.max_delta_um,
+            'settings':{'renderer':args.renderer,'flux_backend':args.flux_backend,'flux_feature_weight':args.flux_feature_weight,
+                        'flux_background_weight':args.flux_background_weight,
+                        'flux_face_batch_size':args.flux_face_batch_size,
+                        'flux_pixel_batch_size':args.flux_pixel_batch_size,
+                        'iterations':args.iterations,'max_delta_um':args.max_delta_um,
                         'face_samples':samples,'samples_per_face':args.samples_per_face,
-                        'detector_pixels':args.detector_pixels,'training_sigma':args.training_sigma,
+                        'detector_pixels':args.detector_pixels,
+                        'validation_pixels':args.validation_pixels,
+                        'training_sigma':args.training_sigma,
                         'edge_weight':args.edge_weight,'correction_mode':args.correction_mode,
                         'validation_levels':levels, 'validation_seeds':seeds,
                         'distance_m':args.distance,
@@ -630,8 +796,9 @@ def main():
             'geometry':geometry,'source_hashes':hashes,
             'seconds':round(time.perf_counter()-started,2)}
     (folder/'refinement.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
-    print(f'Refinement {report["status"]}; validated delta detail='
-          f'{validation["mean_high_detail_improvement"]:+.6f}',flush=True)
+    print(f'Refinement saved; ray-trace verification {validation["status"]} '
+          f'/ {(validation.get("quality") or {}).get("classification", "not_evaluated")}; '
+          f'detail delta {validation["mean_high_detail_improvement"]:+.6f}',flush=True)
     return 0
 
 if __name__=='__main__':

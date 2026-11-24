@@ -128,7 +128,7 @@ class VariantTests(unittest.TestCase):
         stub.write_text("""
 import argparse,hashlib,json,pathlib
 p=argparse.ArgumentParser()
-for n in ('surface','plate','density','output','rays','raw-output-dir','image-pixels','smooth-px','exposure-smoothing-px','distance'):
+for n in ('surface','plate','density','output','rays','raw-output-dir','image-pixels','smooth-px','exposure-smoothing-px','distance','width-mm','height-mm','n-glass'):
  p.add_argument('--'+n,required=True)
 a=p.parse_args()
 out=pathlib.Path(a.raw_output_dir)

@@ -16,9 +16,9 @@ namespace fs = std::filesystem;
 
 int main(int argc, char** argv) {
     try {
-        if (argc != 3 && argc != 5 && argc != 6) {
+        if (argc != 3 && argc != 5 && argc != 6 && argc != 8) {
             throw std::invalid_argument(
-                "Usage: optimize_image density.txt output_directory [columns rows [distance_m]]");
+                "Usage: optimize_image density.txt output_directory [columns rows [distance_m [width_mm height_mm]]]");
         }
         const fs::path input = argv[1], out = argv[2];
         const std::size_t columns = argc >= 5 ? std::stoul(argv[3]) : 128;
@@ -38,19 +38,32 @@ int main(int argc, char** argv) {
         double extra;
         if (file >> extra) throw std::runtime_error("Density file contains extra samples");
 
-        constexpr double W = 0.0635;  // 63.5 mm aperture
-        constexpr double H = 0.0889;  // 88.9 mm aperture
+        double W = 0.0635;  // legacy aperture when dimensions are omitted
+        double H = 0.0889;
         // Distance from the flat entrance face (Z=0) to the screen.
         // Old command lines keep the historical default of 1.5 meters.
         double L = 1.5;
-        if (argc == 6) {
+        if (argc >= 6) {
             std::size_t consumed = 0;
             L = std::stod(argv[5], &consumed);
             if (consumed != std::string(argv[5]).size() || !std::isfinite(L) ||
-                L < 0.25 || L > 10.0)
-                throw std::invalid_argument("distance_m must be a finite value from 0.25 to 10 meters");
+                L < 0.20 || L > 10.0)
+                throw std::invalid_argument("distance_m must be a finite value from 0.20 to 10 meters");
+        }
+        if (argc == 8) {
+            auto parse_size = [](const char* raw, const char* label) {
+                std::size_t consumed = 0;
+                const std::string arg(raw);
+                const double mm = std::stod(arg, &consumed);
+                if (consumed != arg.size() || !std::isfinite(mm) || mm <= 0.0 || mm > 500.0)
+                    throw std::invalid_argument(std::string(label) + " must be finite in (0, 500] mm");
+                return mm * 0.001;
+            };
+            W = parse_size(argv[6], "width_mm");
+            H = parse_size(argv[7], "height_mm");
         }
         std::cout << "Projection screen distance (m): " << L << '\n';
+        std::cout << "Aperture width/height (mm): " << W*1000 << " x " << H*1000 << '\n';
         constexpr double N_GLASS = 1.4585;
         fs::create_directories(out);
 

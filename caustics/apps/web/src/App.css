@@ -501,6 +501,7 @@ footer {
 .number-control input {background:#101c26;color:#dcf6e9;border:1px solid #4b6b73;width:115px;padding:9px}
 .run-log {max-height:280px;overflow:auto;background:#07141b;color:#96efc0;white-space:pre-wrap;overflow-wrap:anywhere;
  font-size:11px;line-height:1.65;padding:16px;border:1px solid #315349}
+.refinement-full-log {max-height:460px;min-height:180px;overscroll-behavior:contain;scrollbar-gutter:stable;user-select:text;}
 .run-list {margin-top:14px;display:flex;gap:8px;flex-wrap:wrap}
 .inspect-panel {margin-top:18px;background:#111c25;padding:15px;border:1px solid #304c58}
 .inspect-panel img {width:100%;max-height:75vh;object-fit:contain;image-rendering:auto;background:#1a2632}
@@ -597,7 +598,7 @@ footer {
   text-shadow:0 1px 4px #081720;
 }
 .viewer-corner-top {top:16px;left:18px;}
-.viewer-corner-bottom {bottom:16px;right:18px;}
+.viewer-corner-bottom {bottom:16px;left:18px;right:auto;}
 .viewer-message {
   pointer-events:none;
   position:absolute;
@@ -742,3 +743,300 @@ footer {
 .variant-panel select { width: 100%; max-width: 640px; }
 .variant-panel .number-control { max-width: 640px; }
 .variant-panel .tool-row { align-items: center; }
+
+/* Phase 0: object-first 3D workspace. Prior scientific viewer and tooling stay intact. */
+.topbar-actions {display:flex;align-items:center;justify-content:flex-end;gap:18px;min-width:0;flex-wrap:wrap;}
+.active-project-name {color:#b5d7d3;font-size:11px;max-width:300px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:.5px;}
+.object-navigation {flex-wrap:wrap;}
+.object-navigation .step:disabled {opacity:.4;}
+.rune-object-browser {background:#132430;border:1px solid #4c7b7b;border-radius:10px;margin:18px 0 25px;padding:20px;box-shadow:0 10px 36px rgba(0,0,0,.22);}
+.rune-browser-header {display:flex;align-items:start;justify-content:space-between;gap:18px;}
+.rune-browser-header .group-label {margin:0 0 8px;}
+.rune-browser-header strong {font-size:15px;color:#d8fff1;}
+.rune-browser-tabs {margin:18px 0;}
+.rune-browser-tabs .selected-browser-tab {background:#214744;border-color:#77d7b4;color:#d9ffea;}
+.rune-template-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:15px;}
+.rune-template-card {border:1px solid #49626c;background:#0c1a23;padding:18px;display:flex;flex-direction:column;gap:10px;min-width:0;}
+.rune-template-symbol {font-size:34px;color:#9be7d0;line-height:1;}
+.rune-template-card h3 {font-size:12px;letter-spacing:1px;margin:6px 0 0;color:#e1f7ed;}
+.rune-template-card p {font-size:11px;line-height:1.65;color:#9db8be;margin:0;flex:1;}
+.rune-template-card .number-control {display:flex;flex-direction:column;gap:8px;color:#aacbd1;font-size:11px;}
+.rune-template-card input {width:100%;background:#0c1820;color:#ecf7f1;border:1px solid #517078;padding:10px;}
+.rune-template-card .primary {width:100%;}
+.rune-template-card.future-template {opacity:.58;}
+.rune-recent-list {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;}
+.rune-recent-item {text-align:left;background:#0d1b24;color:#e2f7ec;border:1px solid #3f6066;padding:15px;display:flex;flex-direction:column;gap:6px;min-width:0;}
+.rune-recent-item span {font-size:10px;color:#8fb0b8;line-height:1.4;}
+.rune-recent-item:hover {border-color:#8ae4c5;background:#142e34;}
+.studio-welcome,.studio-blank-project {display:flex;flex-direction:column;gap:17px;padding-top:18px;}
+.object-first-viewer {width:100%;}
+.object-first-stage {height:clamp(380px,63vh,850px);background:radial-gradient(circle at 52% 42%,#243d49 0%,#0c1720 63%,#08131b 100%);}
+.studio-welcome-actions,.studio-blank-actions {display:flex;flex-direction:column;align-items:center;text-align:center;gap:13px;padding:19px 24px 26px;background:#111e28;border:1px solid #29454f;}
+.studio-welcome-actions h2 {font-size:20px;letter-spacing:1.4px;color:#dafae8;margin:0;}
+.studio-welcome-actions p,.studio-blank-actions p {font-size:12px;color:#9dbbc3;max-width:710px;line-height:1.8;margin:0;}
+.studio-welcome-actions .tool-row,.studio-blank-actions .tool-row {justify-content:center;}
+.studio-blank-actions strong {font-size:12px;letter-spacing:1px;color:#d0efdd;}
+.rune-object-heading {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:6px 0;}
+.rune-object-heading strong {font-size:17px;color:#d7f4e5;letter-spacing:.8px;}
+.rune-object-heading .microcopy {margin:7px 0 0;}
+.rune-object-heading .tool-row {align-items:center;}
+.workspace-return {margin-top:13px;}
+.inspect-panel > .glass-viewer {margin-bottom:16px;}
+@media (max-width:940px) {
+  .rune-template-grid {grid-template-columns:1fr;}
+  .rune-recent-list {grid-template-columns:1fr;}
+  .active-project-name {max-width:140px;}
+}
+@media (max-width:700px) {
+  .topbar {height:auto;min-height:76px;gap:12px;flex-wrap:wrap;padding-block:16px;}
+  .topbar-actions {gap:9px;}
+  .object-navigation {padding:12px;gap:7px;}
+  .object-navigation .step {flex:1 1 auto;font-size:10px;padding:9px;}
+  .object-first-stage {height:clamp(320px,50vh,520px);}
+  .studio-welcome-actions .tool-row {flex-direction:column;align-items:stretch;}
+  .rune-object-browser {padding:12px;}
+}
+
+/* Phase 0.1 — viewport-first controls. Nothing expands the page above the canvas. */
+.topbar { height:62px; padding-inline:clamp(14px,2.5vw,36px); border-bottom-width:1px; }
+.brand { font-size:18px; letter-spacing:2px; }
+.brand-mark { width:29px;height:29px;box-shadow:2px 2px 0 #396c64; }
+.topbar-actions { gap:13px; }
+.mainpanel { padding-top:12px; }
+.studio-welcome, .studio-blank-project { padding-top:0; gap:10px; }
+.rune-object-heading { margin:7px 0 3px; }
+.rune-object-heading .microcopy { font-size:10px; }
+.rune-viewport-frame { position:relative; isolation:isolate; min-width:0; }
+.rune-viewport-frame > .glass-viewer { width:100%; }
+.rune-viewport-chrome { position:absolute;inset:0;z-index:10;pointer-events:none; }
+/* Chrome is mounted inside .glass-viewer-stage, not the variable-height footer. */
+.glass-viewer-stage > .rune-viewport-chrome {z-index:10;}
+.rune-viewport-chrome button, .rune-viewport-chrome input, .rune-viewport-chrome select { pointer-events:auto; }
+.rune-template-trigger, .rune-actions-trigger {
+  display:flex; align-items:center; justify-content:center; gap:9px;
+  background:rgba(14,30,39,.96); color:#e1fff1; border:1px solid #79c9ac;
+  box-shadow:0 6px 20px rgba(0,0,0,.36); border-radius:8px;
+  font-size:12px; font-weight:750; line-height:1.3; letter-spacing:.35px;
+  padding:11px 15px; cursor:pointer; backdrop-filter:blur(8px);
+}
+.rune-template-trigger:hover,.rune-actions-trigger:hover { background:#244b49; border-color:#b6f2d7; }
+.rune-template-trigger:focus-visible,.rune-actions-trigger:focus-visible,.rune-action-item:focus-visible {
+  outline:2px solid #c2ffe5; outline-offset:3px;
+}
+.rune-template-trigger { position:absolute;top:18px;right:18px; }
+.rune-template-trigger > span { font-size:19px;line-height:10px; }
+.rune-actions-dock {
+  position:absolute;right:18px;bottom:18px;display:flex;align-items:flex-end;flex-direction:column;gap:9px;
+  pointer-events:auto;
+}
+.rune-actions-trigger { background:#2b6155;border-color:#92ebc4;min-width:112px; }
+.rune-actions-trigger > span { font-size:20px;line-height:13px;font-weight:400; }
+.rune-actions-popover {
+  display:flex;flex-direction:column;gap:3px;min-width:232px;max-width:min(320px,calc(100vw - 40px));
+  max-height:min(440px,55vh);overflow-y:auto;padding:8px;background:#152631;
+  border:1px solid #4d7275;border-radius:10px;box-shadow:0 12px 36px rgba(0,0,0,.5);
+}
+.rune-action-item {
+  width:100%; display:flex;align-items:center;gap:12px;min-height:38px;
+  text-align:left;padding:9px 11px;border:0;border-radius:5px;background:transparent;
+  color:#d9eee9;font-size:12px;letter-spacing:.2px;
+}
+.rune-action-item:hover {background:#254349;color:#fff;}
+.rune-action-icon {font-size:17px;color:#9ce8cd;width:23px;text-align:center;flex:none;}
+.rune-viewport-modal-layer {
+  position:absolute;inset:0;z-index:20;pointer-events:auto;
+  background:rgba(5,13,19,.78);backdrop-filter:blur(5px);
+  display:flex;align-items:center;justify-content:center;padding:16px;overflow:auto;
+}
+.rune-viewport-modal-layer .rune-object-browser {
+  margin:0;width:min(900px,100%);max-height:100%;overflow:auto;
+  background:#152731;border:1px solid #659b90;border-radius:12px;
+  box-shadow:0 20px 65px rgba(0,0,0,.65);padding:clamp(12px,2.2vw,22px);
+}
+.rune-viewport-modal-layer .rune-template-grid {grid-template-columns:repeat(3,minmax(0,1fr));}
+.rune-viewport-modal-layer .rune-template-card {gap:8px;padding:14px;}
+.rune-viewport-modal-layer .rune-template-card p {flex:0 0 auto;}
+.rune-viewport-modal-layer .rune-template-card .primary {font-size:11px;}
+.rune-viewport-modal-layer .rune-recent-list {max-height:48vh;overflow:auto;}
+.rune-viewport-modal-layer .group-label {letter-spacing:1.15px;}
+.rune-browser-note {font-size:11px;line-height:1.45;color:#8faeb5;margin:13px 0 0;}
+.rune-workspace-status {
+  display:flex;justify-content:center;align-items:center;min-height:30px;
+  font-size:11px;color:#98babb;letter-spacing:.25px;
+}
+.rune-focused-tool-header {
+  display:flex;align-items:center;gap:16px;margin:0 0 16px;
+  padding:0 0 12px;border-bottom:1px solid #2b4651;
+  font-size:12px;font-weight:750;letter-spacing:1px;color:#b3ddce;
+}
+#rune-variants,#rune-projection,#rune-export { scroll-margin-top:18px; }
+@media(max-width:940px) {
+  .rune-viewport-modal-layer .rune-template-grid {grid-template-columns:repeat(2,minmax(0,1fr));}
+  .rune-viewport-modal-layer .rune-template-card:first-child {grid-row:span 2;}
+}
+@media(max-width:700px) {
+  .topbar {min-height:60px;padding:10px 14px;}
+  .brand {font-size:16px;letter-spacing:1.3px;}
+  .active-project-name {max-width:115px;}
+  .rune-template-trigger {right:10px;top:14px;padding:10px 12px;font-size:11px;}
+  .rune-actions-dock {right:10px;bottom:14px;}
+  .rune-viewport-modal-layer {padding:10px;}
+  .rune-viewport-modal-layer .rune-template-grid {grid-template-columns:1fr;}
+  .rune-viewport-modal-layer .rune-template-card:first-child {grid-row:auto;}
+  .rune-viewport-modal-layer .rune-template-card.future-template {display:none;}
+  .rune-viewport-modal-layer .rune-object-browser {padding:13px;}
+}
+
+
+/* Phase 0.2 — consistent workspace navigation and click-to-open parameter help. */
+.rune-focused-tool-header {justify-content:flex-start; font-size:14px;}
+.rune-focused-tool-header > span {color:#dcf2e9;}
+.rune-field-label {display:inline-flex;align-items:center;gap:8px;min-width:0;line-height:1.45;}
+.rune-field-label > span:first-child {min-width:0;}
+.rune-help-anchor {position:relative;display:inline-flex;flex:none;vertical-align:middle;z-index:3;}
+.rune-help-anchor:has(.rune-help-popover) {z-index:80;}
+.rune-help-button {
+  display:grid;place-items:center;width:19px;height:19px;padding:0;
+  border:1px solid #5b8c88;border-radius:50%;
+  color:#c7e9db;background:#1a373c;font-size:12px;font-weight:800;line-height:1;
+}
+.rune-help-button:hover,.rune-help-button[aria-expanded="true"] {background:#275e53;border-color:#a0f5d0;}
+.rune-help-button:focus-visible {outline:2px solid #a0f5d0;outline-offset:3px;}
+.rune-help-popover {
+  position:absolute;left:0;top:calc(100% + 7px);display:block;
+  width:clamp(180px,260px,calc(100vw - 48px));max-width:calc(100vw - 48px);
+  padding:11px 12px;border:1px solid #629d93;border-radius:7px;
+  background:#102832;color:#e0f1eb;box-shadow:0 12px 26px #000b;
+  font-size:11px;font-weight:400;line-height:1.6;letter-spacing:0;
+  text-transform:none;text-align:left;white-space:normal;pointer-events:auto;
+}
+.number-control {min-width:0;}
+.number-control .rune-field-label {flex:1 1 auto;}
+.number-control input, .number-control select {flex-shrink:0;}
+.design-panel .number-control select {width:min(205px,48%);}
+.rune-design-target-header {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px;}
+.rune-design-target-header .group-label {margin:0;}
+.rune-unsaved-note {font-size:11px;color:#e9c48c;max-width:360px;}
+@media(max-width:700px) {
+  .number-control {flex-wrap:wrap;gap:9px;}
+  .number-control input {margin-left:auto;}
+  .rune-help-popover {width:220px;}
+}
+
+
+/* Welcome text occupies the real footer row, between Showcase and Drag/Zoom.
+   It must not sit over the canvas or inside the object-picker modal. */
+.object-first-viewer .glass-viewer-footer.rune-welcome-footer {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: 12px;
+}
+.rune-welcome-footer .viewer-mesh-stats {
+  min-width: 0;
+  white-space: nowrap;
+}
+.rune-welcome-footer .viewer-mesh-stats:last-child {
+  justify-self: end;
+}
+.rune-welcome-footer-hint {
+  display: block;
+  min-width: 0;
+  color: #b3d9d5;
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: .3px;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+/* The footer is a stable part of the welcome viewer. Keep its hint visible
+   while dialogs are open; the dialog's elevated layer covers overlapping areas. */
+.object-first-viewer .glass-viewer-footer.rune-welcome-footer {
+  position: relative;
+  z-index: 0;
+}
+.object-first-viewer .glass-viewer-stage { z-index: 1; }
+.rune-viewport-modal-layer { z-index: 20; }
+@media (max-width: 700px) {
+  .object-first-viewer .glass-viewer-footer.rune-welcome-footer {
+    padding: 10px 8px;
+    gap: 6px;
+  }
+  .rune-welcome-footer .viewer-mesh-stats {
+    font-size: 9px;
+    letter-spacing: 0;
+  }
+  .rune-welcome-footer-hint {
+    font-size: 9px;
+    line-height: 13px;
+    letter-spacing: 0;
+  }
+}
+
+/* Keep the welcome/card canvas visible while a project is created or opened. */
+.rune-object-loading {
+  position: absolute;
+  bottom: 62px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 14;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 14px;
+  border: 1px solid rgba(137, 203, 191, .55);
+  border-radius: 20px;
+  background: rgba(11, 29, 37, .9);
+  color: #dcf4e9;
+  font-size: 11px;
+  letter-spacing: .3px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.rune-object-spinner {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 2px solid rgba(184, 239, 219, .28);
+  border-top-color: #b8efdb;
+  animation: rune-object-spin .8s linear infinite;
+}
+@keyframes rune-object-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .rune-object-spinner { animation: none; border-top-color: #b8efdb; }
+}
+
+.rune-viewer-buffer {
+  position: absolute;
+  left: 50%;
+  bottom: 22px;
+  transform: translateX(-50%);
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 14px;
+  border-radius: 20px;
+  border: 1px solid rgba(137, 203, 191, .55);
+  background: rgba(11, 29, 37, .9);
+  color: #dcf4e9;
+  font-size: 11px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* Selected-refinement metrics: independent forward models remain distinct. */
+.refinement-performance {margin-top:15px;display:grid;gap:10px;min-width:0;}
+.refinement-performance .group-label {margin-top:12px;}
+.refinement-performance-table {width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums;}
+.refinement-performance-table th,.refinement-performance-table td {text-align:right;padding:8px 9px;border-bottom:1px solid rgba(140,180,188,.18);vertical-align:top;}
+.refinement-performance-table th:first-child,.refinement-performance-table td:first-child{text-align:left;min-width:150px;}
+.refinement-performance-table .rune-field-label{display:inline-flex;align-items:center;gap:5px;}
+.refinement-index {display:flex;gap:12px;align-items:center;flex-wrap:wrap;}
+@media(max-width:760px) {.refinement-performance-table {font-size:10px;} .refinement-performance-table th,.refinement-performance-table td{padding:7px 4px;} }
+/* Model selection distinguishes the routine deterministic prediction from MC verification. */
+.forward-model-toggle {display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:6px 0 10px;}
+.forward-model-toggle .mini-button.active {border-color:rgba(118,203,212,.85);background:rgba(64,141,155,.24);}

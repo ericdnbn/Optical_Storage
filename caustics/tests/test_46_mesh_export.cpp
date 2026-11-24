@@ -138,6 +138,17 @@ void test_relief_and_inset(const fs::path& out) {
           [](const Vec3& a,const Vec3& b){return a.z<b.z;});
     close_to(d.minimum_thickness_m,T-(mm.second->z-mm.first->z),1e-12,
              "Minimum remaining material");
+    // Inner optical vertices remain in the exported solid; the surrounding
+    // top collar must be at the LOWEST optical Z so the relief is exposed.
+    const std::size_t nc=s.vertices.size();
+    const std::size_t border=2*(s.width+1)+2*(s.height+1)-4;
+    demand(solid.vertices_m.size()==2*nc+2*border, "Unexpected collar vertex count");
+    const double lowest_optical=solid.vertices_m.front().z - s.vertices.front().z + mm.first->z;
+    for (std::size_t k=0;k<border;++k) {
+        close_to(solid.vertices_m[2*nc+k].z,lowest_optical,1e-12,
+                 "Perimeter collar hides the optical relief");
+    }
+
     write_obj((out/"inset_optical_plate.obj").string(),solid);
     write_binary_stl((out/"inset_optical_plate.stl").string(),solid);
     std::cout<<"PASS 46.3 optimized relief preservation and full-size perimeter collar\n";

@@ -162,7 +162,7 @@ ExportMesh make_solid_export(const ReconstructedSurface& s,
             Vec3 p=s.vertices[k];
             const double x=(p.x-lo.x)/dx*o.nominal_width_m;
             const double y=(p.y-lo.y)/dy*o.nominal_height_m;
-            m.vertices_m.push_back({x,y,total_thickness});
+            m.vertices_m.push_back({x,y,remaining});
         }
         const std::size_t outer_bottom=m.vertices_m.size();
         for(std::size_t k:b) {
@@ -174,7 +174,9 @@ ExportMesh make_solid_export(const ReconstructedSurface& s,
             const std::size_t j=(i+1)%b.size();
             const std::size_t a=b[i],d=b[j];
             const std::size_t A=outer_top+i,D=outer_top+j;
-            // Top collar: ring extends outside the original triangulation.
+            // Top collar: the surrounding face lies at the lowest optical height,
+            // so the designed refractive relief is exposed above the surrounding
+            // plate instead of buried below a high, flat rim.
             // Catch a collar XY fold rather than exporting intersecting faces.
             const auto check_ccw = [&](std::size_t u,std::size_t v,std::size_t w) {
                 const Vec3 P=m.vertices_m[u],Q=m.vertices_m[v],R=m.vertices_m[w];

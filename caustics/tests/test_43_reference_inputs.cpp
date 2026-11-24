@@ -45,6 +45,15 @@ void mesh_sampling() {
         near(targets[i].y,mesh.vertices[i].y,1e-11,"Identity transport moved Y");
         near(targets[i].z,1.5,1e-14,"Incorrect projection plane");
     }
+    // A shorter physical throw must actually change the target Z coordinates
+    // passed into inverse Snell and Ceres surface reconstruction.
+    const auto shorter = sample_reference_target_points(mesh, identity, 0.20);
+    const auto longer = sample_reference_target_points(mesh, identity, 0.30);
+    for (std::size_t i=0; i<shorter.size(); ++i) {
+        near(shorter[i].z, 0.20, 1e-14, "0.20m throw was not applied");
+        near(longer[i].z, 0.30, 1e-14, "0.30m throw was not applied");
+        near(longer[i].z-shorter[i].z,0.10,1e-14,"Throw did not change optical destinations");
+    }
     std::cout << "PASS 43.1 separate surface mesh / mapping sampling\n";
 }
 void png_decoder_round_trip() {

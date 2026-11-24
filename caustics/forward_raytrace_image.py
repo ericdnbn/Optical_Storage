@@ -63,7 +63,7 @@ def smooth(a, sigma_px):
 
 
 def quality_diagnostics(observed, target):
-    """Independent 256px metrics at several spatial scales.
+    """Independent native-detector metrics at several spatial scales.
 
     Pearson values near 1 at large blur indicate coarse shape agreement;
     unsmoothed and high-pass correlations are more sensitive to ray noise.
@@ -102,7 +102,7 @@ def quality_diagnostics(observed, target):
         'edge_correlation': edge,
         'highpass_correlation_raw': raw_highpass,
         'edge_correlation_raw': raw_edge,
-        'quality_note': ('Metrics use 256px ray histograms. Raw edge/highpass '
+        'quality_note': ('Metrics use the selected detector histogram resolution. Raw edge/highpass '
                          'statistics have no pre-smoothing. Older edge/highpass '
                          'statistics retain 0.5px smoothing for compatibility. '
                          'Ray noise still affects both; high scores do not '
@@ -200,6 +200,8 @@ def main():
     p.add_argument('--height-mm', type=float, default=88.9)
     p.add_argument('--n-glass', type=float, default=1.4585)
     p.add_argument('--seed', type=int, default=7)
+    p.add_argument('--counts-npy', type=Path, default=None,
+                   help='Optional raw unsmoothed metric histogram for renderer comparisons')
     p.add_argument('--raw-output-dir', default=None, help='Optional clean PNG + metrics exports for Rune Studio')
     p.add_argument('--image-pixels', type=int, default=512, help='Resolution of clean PNGs; does not change comparison metrics')
     p.add_argument('--exposure-smoothing-px', type=float, default=None, help='Optional canonical smoothing for display exposure, e.g. 1.5')
@@ -214,6 +216,8 @@ def main():
     top_faces = plate_f[:2*nf:2]
     if len(plate_v) < 2*nv or not np.array_equal(top_faces, surface_f):
         raise ValueError('Plate top triangles do not match surface OBJ')
+    if not np.allclose(plate_v[:nv, :2], surface_v[:, :2], atol=1e-9, rtol=0):
+        raise ValueError('Plate and surface XY coordinates do not match')
     triangles = plate_v[:nv][surface_f]
     cr = np.cross(triangles[:, 1]-triangles[:, 0], triangles[:, 2]-triangles[:, 0])
     area = 0.5*cr[:, 2]
@@ -294,6 +298,9 @@ def main():
         raise RuntimeError('No refracted rays reached the detector')
     if int(counts_metric.sum()) != on_screen_total or (counts_display is not None and int(counts_display.sum()) != on_screen_total):
         raise RuntimeError('Ray histogram accounting mismatch')
+    if a.counts_npy is not None:
+        a.counts_npy.parent.mkdir(parents=True, exist_ok=True)
+        np.save(a.counts_npy, counts_metric)
     observed = counts_metric / max(counts_metric.sum(), 1)
     valid_fraction = valid_total / a.rays
     screen_fraction = on_screen_total / a.rays

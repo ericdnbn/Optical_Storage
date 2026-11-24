@@ -117,3 +117,5 @@ endif()
 include(cmake/mesh_export_targets.cmake)
 
 include(cmake/image_targets.cmake)
+# Update 1C post-refinement diagnostic (OT-only, no Ceres execution)
+include(cmake/ot_diagnostic_targets.cmake)
