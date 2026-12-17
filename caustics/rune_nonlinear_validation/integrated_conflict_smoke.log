@@ -1,0 +1,3 @@
+PRECHECK FAILED — NO SOURCE FILES CHANGED.
+apps/web/src/App.tsx (different from the archived source; hash e2d5fe7161c86fb43e60238dddf137f208f14160edcae2262daece6562583db3)
+Send these current source files for a rebased patch; do not force overwrite.

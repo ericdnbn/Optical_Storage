@@ -1,6 +1,8 @@
 # Python
 __pycache__/
 *.py[cod]
+.pytest_cache/
+*.pyc
 
 # Jupyter
 .ipynb_checkpoints/
@@ -28,3 +30,15 @@ checkpoints/
 
 # macOS
 .DS_Store
+
+# Rune Studio generated experiments and local backups
+/build/
+/rune_studio_backups/
+
+
+# Rune Studio generated and local data
+/caustics/build/
+/caustics/rune_studio_backups/
+/caustics/apps/data/
+/caustics/apps/web/node_modules/
+/caustics/apps/web/dist/

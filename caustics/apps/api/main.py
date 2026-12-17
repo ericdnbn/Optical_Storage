@@ -25,6 +25,8 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, model_validator
 from PIL import Image, ImageOps, UnidentifiedImageError
 from typing import Literal
+from . import native_bridge as native
+from rune_nonlinear.run import Config
 
 ROOT = Path(__file__).resolve().parents[2]
 PREPARE_SCRIPT = ROOT / "prepare_target.py"
@@ -35,7 +37,6 @@ MAX_IMAGE_PIXELS = 20_000_000
 ID_PATTERN = re.compile(r"[a-f0-9]{32}\Z")
 
 app = FastAPI(title="Rune Studio API", version="0.5.0")
-OPTIMIZER = ROOT / "build" / "optimize_image"
 RAYTRACER = ROOT / "forward_raytrace_image.py"
 REFINER = ROOT / "render_guided_refinement.py"
 REFINEMENT_PYTHON = os.environ.get("RUNE_REFINEMENT_PYTHON", sys.executable)
@@ -142,14 +143,43 @@ class RefineRequest(BaseModel):
 
 class StartRunRequest(BaseModel):
     target_id: str
-    # Phase 0: currently only the front face supports refractive optimization.
-    # Leave the face/component explicit so later object templates can extend it.
     object_id: str | None = None
     face_id: Literal["front"] = "front"
-    columns: int = Field(128, ge=16, le=1024)
-    rows: int = Field(176, ge=16, le=1024)
-    rays: int = Field(50_000_000, ge=50_000_000, le=50_000_000)
-    distance_m: float = Field(1.5, ge=0.20, le=10.0, allow_inf_nan=False)
+    columns: int = Field(736, ge=16, le=2048)
+    rows: int = Field(1012, ge=16, le=2048)
+    detector_columns: int = Field(736, ge=16, le=2048)
+    detector_rows: int = Field(1030, ge=16, le=2048)
+    distance_m: float = Field(.3, ge=.20, le=10, allow_inf_nan=False)
+    n_glass: float = Field(1.4585, gt=1, le=3, allow_inf_nan=False)
+    backing_mm: float = Field(3., gt=0, le=50, allow_inf_nan=False)
+    max_thickness_mm: float = Field(15., gt=0, le=100, allow_inf_nan=False)
+    min_radius_mm: float = Field(2., gt=0, le=100, allow_inf_nan=False)
+    allocation: float = Field(.65, ge=0, le=1, allow_inf_nan=False)
+    margin_percent: float = Field(5., ge=0, le=50, allow_inf_nan=False)
+    goal: float = Field(1., gt=0, le=1, allow_inf_nan=False)
+    initial_step: float = Field(.01, gt=0, le=1, allow_inf_nan=False)
+    min_step: float = Field(.005, gt=0, le=1, allow_inf_nan=False)
+    max_step: float = Field(.02, gt=0, le=1, allow_inf_nan=False)
+    steps_per_trial: int = Field(60, ge=1, le=1000)
+    linear_maxiter: int = Field(500, ge=1, le=10000)
+    max_trials: int = Field(150, ge=1, le=10000)
+    method: Literal['dct','multigrid'] = 'dct'
+    inexact: bool = False
+    tangent_predictor: bool = False
+    predictor_maxiter: int = Field(80, ge=1, le=10000)
+    reuse_updates: int = Field(4, ge=1, le=100)
+    reuse_drift: float = Field(.15, ge=0, le=1, allow_inf_nan=False)
+    optical_stop: bool = True
+    warn_gap: float = Field(.05, ge=0, le=1, allow_inf_nan=False)
+    stop_gap: float = Field(.10, ge=0, le=1, allow_inf_nan=False)
+    patience: int = Field(3, ge=1, le=100)
+    min_gain: float = Field(.001, ge=0, le=1, allow_inf_nan=False)
+    keep_irradiance: bool = False
+    detector_id: str | None = None
+
+    def config(self,width,height):
+        values=self.model_dump(exclude={'target_id','object_id','face_id','distance_m','detector_id'})
+        return Config(**values,width_mm=width,height_mm=height,distance_mm=self.distance_m*1000)
 
 
 class DiagnosticRequest(BaseModel):
@@ -509,6 +539,11 @@ def run_directory(pid: str, rid: str) -> Path:
 
 def recovered_run_status(path: Path) -> dict:
     status = read_json(path / "run.json")
+    if status.get("engine") == native.ENGINE:
+        result=native.status(path,status)
+        if result.get("projection_status")=="rendering" and ACTIVE_RUN!=status.get("id"):
+            result.update(projection_status="failed",projection_error="API restarted during optional ray tracing; try again")
+        return result
     if status.get('projection_status') == 'rendering' and ACTIVE_RUN != status.get('id'):
         status['projection_status'] = 'failed'
         status['projection_error'] = 'API restarted during projection rendering; try again'
@@ -669,7 +704,11 @@ async def regenerate_projection(pid: str, rid: str):
     path = DATA / pid / 'runs' / rid
     status = read_json(path / 'run.json')
     try:
-        await produce_projection(pid, status['target_id'], path, status, BASELINE_RAYS)
+        if status.get('engine')==native.ENGINE:
+            await asyncio.to_thread(native.ray_render,path,BASELINE_RAYS)
+            status.update(projection_status='ready',projection_rays=BASELINE_RAYS,projection_error=None)
+        else:
+            await produce_projection(pid, status['target_id'], path, status, BASELINE_RAYS)
     except asyncio.CancelledError:
         status['projection_status'] = 'failed'
         status['projection_error'] = 'Projection rendering cancelled'
@@ -685,82 +724,63 @@ async def regenerate_projection(pid: str, rid: str):
             ACTIVE_RUN = None
 
 
-async def execute_run(pid: str, rid: str, target_id: str, columns: int, rows: int, rays: int, distance_m: float):
-    global ACTIVE_RUN
-    path = DATA / pid / "runs" / rid
-    meta_path = path / "run.json"
-    status = read_json(meta_path)
-    status["status"] = "running"
-    write_json(meta_path, status)
+@app.post('/api/projects/{pid}/targets/{tid}/native-detector',status_code=201)
+async def upload_native_detector(pid:str,tid:str,file:UploadFile=File(...)):
+    import numpy as np
+    folder=project_directory(pid)/'targets'/item_id(tid)
+    if not (folder/'density.txt').is_file():raise HTTPException(404,'Saved target not found')
+    raw=await file.read(40*1024*1024+1)
+    if len(raw)>40*1024*1024:raise HTTPException(413,'Detector upload exceeds 40 MiB')
     try:
-        width_mm, height_mm = run_geometry_mm(status)
-        await run_engine([str(OPTIMIZER), str(DATA / pid / "targets" / target_id / "density.txt"),
-                          str(path), str(columns), str(rows), str(distance_m),
-                          str(width_mm), str(height_mm)], status, path,
-                         "optimal transport + surface optimization", timeout=7200)
-        for name in ("optimized_surface.obj", "optimized_plate.obj", "optimized_plate.stl"):
-            if not (path / name).is_file():
-                raise RuntimeError(f"Optimization did not create {name}")
-        # Official generation baseline: independent forward-only exact-flux model.
-        # Optional 50M-ray image is rendered only when explicitly requested.
-        try:
-            await asyncio.to_thread(build_original_flux, path)
-            status['flux_status'] = 'ready'
-            status['flux_error'] = None
-        except Exception as exc:
-            status['flux_status'] = 'failed'
-            status['flux_error'] = str(exc)
-        status["status"] = "complete"
-        status["stage"] = "complete"
-    except asyncio.CancelledError:
-        status["status"] = "cancelled"
-        status["stage"] = "cancelled"
-    except Exception as exc:
-        status["status"] = "failed"
-        status["stage"] = "failed"
-        status["error"] = str(exc)
-        status["projection_status"] = "failed"
-        status["projection_error"] = str(exc)
-    finally:
-        status["updated_at"] = utc_now()
-        write_json(meta_path, status)
-        if ACTIVE_RUN == rid:
-            ACTIVE_RUN = None
-
+        a=np.load(BytesIO(raw),allow_pickle=False)
+        if not isinstance(a,np.ndarray) or a.ndim!=2 or not 16<=min(a.shape)<=max(a.shape)<=2048 or a.dtype.kind not in 'fiu' or not np.isfinite(a).all() or a.min()<0 or not np.isfinite(a.sum(dtype=float)) or a.sum(dtype=float)<=0:raise ValueError('Invalid detector')
+    except Exception as exc:raise HTTPException(422,'Expected a nonnegative finite bottom-up .npy detector array') from exc
+    key=uuid4().hex;d=folder/'native_detectors';d.mkdir(exist_ok=True);(d/(key+'.npy')).write_bytes(raw)
+    return {'detector_id':key,'rows':a.shape[0],'columns':a.shape[1],'sha256':sha256_file(d/(key+'.npy'))}
 
 @app.post("/api/projects/{pid}/runs", status_code=202)
 async def start_run(pid: str, request: StartRunRequest):
-    global ACTIVE_RUN
-    project = project_directory(pid)
-    target_id = item_id(request.target_id)
-    if not (project / "targets" / target_id / "density.txt").is_file():
-        raise HTTPException(404, "Saved target not found")
-    expected_object_id = card_object(pid)["id"]
-    if request.object_id is not None and request.object_id != expected_object_id:
-        raise HTTPException(422, "The selected object does not belong to this project")
-    if ACTIVE_RUN is not None:
-        raise HTTPException(409, "Another Rune Studio optimization is already running")
-    if not OPTIMIZER.is_file():
-        raise HTTPException(409, "Optimizer not built; run cmake --build build --target optimize_image -j2")
-    width_mm, height_mm = target_geometry_mm(project, target_id)
-    rid = uuid4().hex
-    path = project / "runs" / rid
-    path.mkdir(parents=True)
-    write_json(path / "run.json", {"id": rid, "target_id": target_id,
-        "object_id": expected_object_id, "face_id": request.face_id,
-        "design_mode": "refractive_projection",
-        "status": "queued", "stage": "queued", "columns": request.columns,
-        "rows": request.rows, "rays": request.rays, "distance_m": request.distance_m,
-        "width_mm": width_mm, "height_mm": height_mm, "n_glass": 1.4585,
-        "optimization_density_sha256": sha256_file(project / "targets" / target_id / "density.txt"),
-        "projection_status": "pending",
-        "created_at": utc_now(), "updated_at": utc_now(), "log": ""})
-    ACTIVE_RUN = rid
-    task = asyncio.create_task(execute_run(pid, rid, target_id, request.columns, request.rows, request.rays, request.distance_m))
-    RUN_TASKS.add(task)
-    task.add_done_callback(RUN_TASKS.discard)
-    return {"run_id": rid, "status": "queued"}
+    project=project_directory(pid);target_id=item_id(request.target_id);folder=project/'targets'/target_id;density=folder/'density.txt'
+    if not density.is_file():raise HTTPException(404,'Saved target not found')
+    expected=card_object(pid)['id']
+    if request.object_id is not None and request.object_id!=expected:raise HTTPException(422,'Object does not belong to this project')
+    if ACTIVE_RUN is not None or native.busy(DATA):raise HTTPException(409,'Another Rune Studio computation is active')
+    width,height=target_geometry_mm(project,target_id)
+    exact=folder/'native_detectors'/(item_id(request.detector_id)+'.npy') if request.detector_id else None
+    if exact is not None and not exact.is_file():raise HTTPException(404,'Detector not found')
+    try:cfg=request.config(width,height)
+    except ValueError as exc:raise HTTPException(422,str(exc)) from exc
+    rid=uuid4().hex;path=project/'runs'/rid;path.mkdir(parents=True)
+    try:
+        native.prepare(path,density,cfg,exact)
+        write_json(path/'run.json',dict(id=rid,target_id=target_id,object_id=expected,face_id=request.face_id,design_mode='refractive_projection',engine=native.ENGINE,status='queued',stage='queued',columns=cfg.columns,rows=cfg.rows,rays=BASELINE_RAYS,distance_m=request.distance_m,width_mm=width,height_mm=height,n_glass=cfg.n_glass,optimization_density_sha256=sha256_file(density),projection_status='pending',created_at=utc_now(),updated_at=utc_now(),log=''))
+        native.launch(path,DATA,ROOT)
+    except Exception as exc:
+        if (path/'run.json').exists():
+            status=read_json(path/'run.json');status.update(status='failed',error=str(exc));write_json(path/'run.json',status)
+        raise HTTPException(409 if isinstance(exc,BlockingIOError) else 422,str(exc)) from exc
+    return {'run_id':rid,'status':'queued'}
 
+@app.post('/api/projects/{pid}/runs/{rid}/resume',status_code=202)
+async def resume_native(pid:str,rid:str):
+    path=run_directory(pid,rid);status=recovered_run_status(path)
+    if status.get('engine')!=native.ENGINE or not status.get('can_resume'):raise HTTPException(409,'No resumable native checkpoint')
+    if ACTIVE_RUN is not None or native.busy(DATA):raise HTTPException(409,'Another computation is active')
+    try:native.launch(path,DATA,ROOT,resume=True)
+    except BlockingIOError:raise HTTPException(409,'Another computation is active')
+    return {'run_id':rid,'status':'queued'}
+
+@app.get('/api/projects/{pid}/runs/{rid}/native-assets/{filename}')
+def native_asset(pid:str,rid:str,filename:str):
+    path=run_directory(pid,rid)
+    if read_json(path/'run.json').get('engine')!=native.ENGINE:raise HTTPException(404,'Not a native run')
+    r=native.latest(path);job=path/'native'
+    files={'target.png':job/'target.png','config.json':job/'config.json','events.jsonl':job/'events.jsonl','console.log':path/'native_console.log','checkpoint.npz':job/'checkpoint.npz'}
+    if r:
+        files.update({name:r[1]/name for name in ('projection.png','surface.npz','determinants.npz','completion.json','equations.json')})
+    f=files.get(filename)
+    if f is None or not f.is_file():raise HTTPException(404,'Asset not ready')
+    return FileResponse(f,headers={'Cache-Control':'no-store'},filename=None if filename.endswith('.png') else filename)
 
 @app.get("/api/projects/{pid}/runs")
 def list_runs(pid: str):
@@ -783,6 +803,10 @@ def get_run(pid: str, rid: str):
 @app.post("/api/projects/{pid}/runs/{rid}/cancel")
 def cancel_run(pid: str, rid: str):
     path = run_directory(pid, rid)
+    if read_json(path/"run.json").get("engine")==native.ENGINE:
+        if not native.active(path):raise HTTPException(409,"This run is not active")
+        (path/"native"/"STOP_AFTER_TRIAL").touch()
+        return {"cancel_requested":True,"mode":"stop_after_trial"}
     if ACTIVE_RUN != rid:
         raise HTTPException(409, "This run is not active")
     for task in list(RUN_TASKS):
@@ -808,6 +832,9 @@ def build_original_flux(run: Path) -> dict:
 
 def original_flux_data(pid: str, rid: str) -> dict:
     path = run_directory(pid, rid)
+    if read_json(path/'run.json').get('engine')==native.ENGINE:
+        r=native.latest(path)
+        return {'status':'ready' if r else 'not_started','score':None,'quality_index':None,'error':None}
     record = original_flux_record(path)
     task = ORIGINAL_FLUX_TASKS.get(f'{pid}:{rid}')
     err_path = path / 'flux_metric_error.json'
@@ -841,7 +868,7 @@ async def start_original_flux(pid: str, rid: str):
     path = run_directory(pid, rid)
     if recovered_run_status(path).get('status') != 'complete':
         raise HTTPException(409, 'Generate the optical surface before evaluating it')
-    if original_flux_record(path) is not None:
+    if read_json(path/"run.json").get("engine")==native.ENGINE or original_flux_record(path) is not None:
         return original_flux_data(pid, rid)
     key = f'{pid}:{rid}'
     task = ORIGINAL_FLUX_TASKS.get(key)
@@ -855,6 +882,10 @@ async def start_original_flux(pid: str, rid: str):
 @app.get('/api/projects/{pid}/runs/{rid}/flux/projection.png')
 def original_flux_image(pid: str, rid: str):
     path = run_directory(pid,rid)
+    if read_json(path/'run.json').get('engine')==native.ENGINE:
+        r=native.latest(path)
+        if not r:raise HTTPException(404,'No completed native projection')
+        return FileResponse(r[1]/'projection.png',media_type='image/png',headers={'Cache-Control':'no-store'})
     if original_flux_record(path) is None:
         raise HTTPException(404, 'Current original flux projection unavailable')
     result = FileResponse(path / 'independent_flux_metrics' / 'projection.png', media_type='image/png')
@@ -870,15 +901,15 @@ async def render_existing_projection(pid: str, rid: str):
     status = recovered_run_status(path)
     if status.get('status') != 'complete':
         raise HTTPException(409, 'Only completed surfaces can be re-rendered')
-    if ACTIVE_RUN is not None:
+    if ACTIVE_RUN is not None or native.busy(DATA):
         raise HTTPException(409, 'Another Rune Studio computation is running')
-    if not RAYTRACER.is_file():
+    if status.get("engine")!=native.ENGINE and not RAYTRACER.is_file():
         raise HTTPException(409, 'Missing forward_raytrace_image.py')
     for name in ('optimized_surface.obj', 'optimized_plate.obj'):
         if not (path / name).is_file():
             raise HTTPException(404, f'Missing {name}')
     target_id = item_id(status['target_id'])
-    if not (project_directory(pid) / 'targets' / target_id / 'density.txt').is_file():
+    if status.get('engine')!=native.ENGINE and not (project_directory(pid) / 'targets' / target_id / 'density.txt').is_file():
         raise HTTPException(404, 'Saved target density no longer exists')
     status['projection_status'] = 'rendering'
     status['projection_error'] = None
@@ -1031,9 +1062,10 @@ async def start_diagnostic(pid: str, rid: str, request: DiagnosticRequest):
     global ACTIVE_RUN
     run_dir = run_directory(pid, rid)
     run = recovered_run_status(run_dir)
+    if run.get("engine")==native.ENGINE:raise HTTPException(409,"Use native independent projection and determinant fields for this geometry")
     if run.get("status") != "complete":
         raise HTTPException(409, "Complete surface optimization before running diagnostics")
-    if ACTIVE_RUN is not None:
+    if ACTIVE_RUN is not None or native.busy(DATA):
         raise HTTPException(409, "Another Rune Studio computation is active")
     if not RAYTRACER.is_file():
         raise HTTPException(409, "Missing forward_raytrace_image.py")
@@ -1244,77 +1276,8 @@ async def execute_refinement(pid: str, rid: str, job_id: str, request: RefineReq
 
 @app.post('/api/projects/{pid}/runs/{rid}/refinement', status_code=202)
 async def start_refinement(pid: str, rid: str, request: RefineRequest):
-    global ACTIVE_RUN
-    run = run_directory(pid, rid)
-    meta = recovered_run_status(run)
-    if meta.get('status') != 'complete':
-        raise HTTPException(409, 'Finish the baseline surface optimization first')
-    columns, rows = int(meta.get('columns', 0)), int(meta.get('rows', 0))
-    if columns * rows > 400_000:
-        raise HTTPException(422, 'Experimental refinement currently supports up to 400,000 surface vertices')
-    # The production Update 1C path below explicitly uses --renderer flux.
-    # --samples-per-face remains a backward-compatible CLI argument but is
-    # ignored by exact triangle/pixel overlap. Do not apply the old 3M-ray
-    # splatting safety cap; it incorrectly blocks valid flux runs.
-    if ACTIVE_RUN is not None:
-        raise HTTPException(409, 'Another Rune Studio computation is active')
-    if not REFINER.is_file():
-        raise HTTPException(409, 'Missing rendering-guided refinement script')
-    density = project_directory(pid) / 'targets' / item_id(meta['target_id']) / 'density.txt'
-    if not density.is_file() or sha256_file(density) != meta.get('optimization_density_sha256'):
-        raise HTTPException(409, 'Saved target density does not match the baseline run')
-    for fname in ('optimized_surface.obj', 'optimized_plate.obj'):
-        if not (run / fname).is_file():
-            raise HTTPException(404, f'Missing baseline mesh: {fname}')
-    folder = refinement_directory(pid, rid)
-    chosen = request.source_variant
-    if chosen != 'original' and request.correction_mode != 'full':
-        raise HTTPException(422, 'Refine from selected surface requires FULL correction detail so the initial geometry can be restored exactly')
-    starting_folder = None
-    if chosen != 'original':
-        # variant_folder validates archived IDs and rejects path traversal.
-        starting_folder = variant_folder(pid, rid, chosen)
-        if not all((starting_folder / f).is_file() for f in VARIANT_GEOMETRY):
-            raise HTTPException(409, 'Selected refinement has no complete surface and plate to continue from')
-        candidate_state = read_refinement_state(starting_folder)
-        if candidate_state.get('status') != 'complete':
-            raise HTTPException(409, 'Selected refinement must be complete before continuing from it')
-    previous_folder = None
-    if folder.exists() and (folder / 'job.json').is_file():
-        previous = read_refinement_state(folder)
-        if previous.get('status') in ('running', 'queued'):
-            raise HTTPException(409, 'A refinement is already active for this surface')
-        # Archive all previous attempts, including failed jobs and unverified geometry.
-        history = run / 'refinement_history'
-        history.mkdir(exist_ok=True)
-        previous_id = previous.get('job_id') or uuid4().hex
-        destination = history / previous_id
-        if destination.exists():
-            destination = history / (previous_id + '_' + uuid4().hex[:8])
-        folder.rename(destination)
-        previous_folder = destination
-        # 'latest' is an alias. Resolve it to a stable archived ID before the
-        # next job creates a new latest folder.
-        if chosen == 'latest':
-            starting_folder = destination
-            chosen = destination.name
-        pref_file = run / 'preferred_variant.json'
-        if pref_file.is_file() and read_json(pref_file).get('variant_id') == 'latest':
-            write_json(pref_file, {'variant_id':destination.name, 'updated_at':utc_now()})
-    if request.source_variant == 'latest' and previous_folder is None:
-        raise HTTPException(409, 'No prior latest refinement is available to continue')
-    folder.mkdir(parents=True, exist_ok=True)
-    job_id = uuid4().hex
-    write_json(folder / 'job.json', {'status': 'queued', 'job_id': job_id,
-        'created_at': utc_now(), 'updated_at': utc_now(), 'log': '',
-        'source_variant_id': chosen,
-        'source_description': 'Original OT/Ceres surface' if chosen == 'original' else 'Saved refinement '+chosen,
-        'progress_percent': 0.0, 'accepted': False, 'error': None})
-    ACTIVE_RUN = job_id
-    task = asyncio.create_task(execute_refinement(pid, rid, job_id, request, starting_folder, chosen))
-    RUN_TASKS.add(task)
-    task.add_done_callback(RUN_TASKS.discard)
-    return {'status': 'queued', 'job_id': job_id}
+    run_directory(pid,rid)
+    raise HTTPException(410,'Legacy refinement creation is retired. Generate a new nonlinear conservation run; existing refinement results remain available.')
 
 
 @app.get('/api/projects/{pid}/runs/{rid}/refinement')
@@ -1622,7 +1585,7 @@ async def start_variant_render(pid: str, rid: str, vid: str):
     folder=variant_folder(pid,rid,vid)
     if not all((folder / name).is_file() for name in VARIANT_GEOMETRY):
         raise HTTPException(409,'Candidate mesh not ready')
-    if ACTIVE_RUN is not None:
+    if ACTIVE_RUN is not None or native.busy(DATA):
         raise HTTPException(409,'Another Rune Studio computation is active')
     status_path=folder / 'inspect_render_status.json'
     old=read_json(status_path) if status_path.is_file() else {}

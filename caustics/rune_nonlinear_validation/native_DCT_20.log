@@ -1,0 +1,8 @@
+  Newton 001/001 starting | interior RMS 0.8046%
+    Linear solve: undamped deflated solver ...
+    deflated_DCT_boundary | LSMR 20 iters (code 7) | linear residual 90.640% | ACCEPTED | backtracks 0
+      Linear solve time 1.2s
+  NEWTON 001 COMPLETE | applied RMS 447.6 nm | alpha 1 | 4.1s
+    Interior RMS 0.71012% | boundary 31.668 um | analytical det 0.21065 | discrete det 0.20717
+    Relief 5.2217 mm | headroom down/up 4.5877/1.9406 mm
+BENCHMARK 4.447672810999961 0.007299420256637283 0.07966908106379345

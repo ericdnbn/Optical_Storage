@@ -1,0 +1,7 @@
+numpy
+scipy
+numba
+pillow
+fastapi
+uvicorn
+python-multipart

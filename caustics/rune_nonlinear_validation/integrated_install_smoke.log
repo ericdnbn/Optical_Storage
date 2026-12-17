@@ -1,0 +1,40 @@
+Verified package and application source. Changes: 35
+REPLACE apps/api/main.py
+ADD apps/api/native_bridge.py
+REPLACE apps/web/src/App.tsx
+REPLACE apps/web/src/GlassViewer.tsx
+ADD rune_nonlinear/__init__.py
+ADD rune_nonlinear/archive_sources.py
+ADD rune_nonlinear/benchmark.py
+ADD rune_nonlinear/conservation.py
+ADD rune_nonlinear/io_utils.py
+ADD rune_nonlinear/multigrid.py
+ADD rune_nonlinear/numerics.py
+ADD rune_nonlinear/physical.py
+ADD rune_nonlinear/prepare.py
+ADD rune_nonlinear/prune.py
+ADD rune_nonlinear/reporting.py
+ADD rune_nonlinear/requirements.txt
+ADD rune_nonlinear/run.py
+ADD rune_nonlinear/selftest.py
+ADD rune_nonlinear/solver.py
+ADD rune_nonlinear/spectral.py
+ADD rune_nonlinear/worker.py
+ADD rune_nonlinear_validation/integrated_api_smoke.log
+ADD rune_nonlinear_validation/native_DCT_20.json
+ADD rune_nonlinear_validation/native_DCT_20.log
+ADD rune_nonlinear_validation/native_DCT_tangent.json
+ADD rune_nonlinear_validation/native_DCT_tangent.log
+ADD rune_nonlinear_validation/native_MG_20.json
+ADD rune_nonlinear_validation/native_MG_20.log
+ADD rune_nonlinear_validation/native_corner.json
+ADD rune_nonlinear_validation/native_corner.log
+ADD rune_nonlinear_validation/parity_and_api.txt
+ADD rune_nonlinear_validation/selftest.log
+ADD rune_nonlinear_validation/validation_summary.json
+REPLACE start_rune.sh
+ADD rune_studio_backups/research_lineage_native_rc1.zip
+Existing start_rune.sh, workspace, project schema and exports retained. No experiment files changed.
+Rollback backup: /tmp/rune_integrated_installcheck/rune_studio_backups/integrated_rc2_20261216_233029_7253a9
+API import and V22.8 settings PASS
+Installed. Open the EXISTING ./start_rune.sh. Backup: /tmp/rune_integrated_installcheck/rune_studio_backups/integrated_rc2_20261216_233029_7253a9

@@ -39,7 +39,10 @@ type Candidate = {
   id: string; box: number[]; text: string; confidence: number
   source: string
 }
+type NativeOptical = {requested_fraction: number; effective_fraction: number | null; gap_fraction: number | null; useful_power_incident_fraction: number; captured_incident_fraction: number; fit_total_variation: number | null; raw_correlation: number | null; effective_pp_per_hour?: number | null}
+type NativeCompletion = {trial: number | string; requested: number; updates: number; seconds: number; next_step: number; decision: string; reason: string; optical: NativeOptical}
 type Run = {
+  native_progress?: {event:string;trial?:number|string;update?:number;budget?:number;requested?:number;applied_rms_um?:number;stats?:{interior_rms:number;min_det_central:number;min_map_jacobian:number;max_boundary_error_m:number};elapsed_seconds?:number}; engine?: 'nonlinear_conservation'; native_optical?: NativeOptical; native_latest?: NativeCompletion; native_preview_ready?: boolean; native_stage?: string; can_resume?: boolean; stop_requested?: boolean; geometry_ready?: boolean; termination?: string
   id: string; run_id?: string; target_id: string
   status: 'queued' | 'running' | 'complete' | 'failed' | 'cancelled' | 'interrupted'
   stage: string; log: string; error?: string
@@ -175,6 +178,13 @@ function FluxIndex({ index }: { index: FluxQualityIndex | null | undefined }) {
     <span>{index.delta_points === null ? '—' : `${index.delta_points >= 0 ? '+' : ''}${fmt(index.delta_points)} points`}</span>
     {index.contributions_points && <table className="refinement-performance-table" aria-label="Flux index contributions"><thead><tr><th>Component</th><th>Weight</th><th>Contribution</th></tr></thead><tbody>{items.map(([key,label]) => <tr key={key}><td><HelpLabel label={label} help={explanations[key]} /></td><td>{((index.weights[key] ?? 0)*100).toFixed(0)}%</td><td>{fmt(index.contributions_points?.[key])} pts</td></tr>)}</tbody></table>}
   </div>
+}
+
+function NativeMetrics({completion:c}:{completion:NativeCompletion}) {
+  const m=c.optical
+  const pct=(v:number|null|undefined)=>v==null?'—':`${(100*v).toFixed(3)}%`
+  return <div className="refinement-performance"><table className="refinement-performance-table"><tbody>
+    <tr><td>Requested density</td><td>{pct(c.requested)}</td></tr><tr><td>Effective density</td><td>{pct(m.effective_fraction)}</td></tr><tr><td>Density gap</td><td>{m.gap_fraction==null?'—':`${(100*m.gap_fraction).toFixed(3)} pp`}</td></tr><tr><td>Useful incident power</td><td>{pct(m.useful_power_incident_fraction)}</td></tr><tr><td>Captured power</td><td>{pct(m.captured_incident_fraction)}</td></tr><tr><td>Mixture fit TV</td><td>{pct(m.fit_total_variation)}</td></tr><tr><td>Effective density / hour</td><td>{m.effective_pp_per_hour==null?'—':`${m.effective_pp_per_hour.toFixed(4)} pp/h`}</td></tr><tr><td>Newton updates</td><td>{c.updates}</td></tr><tr><td>Trial duration</td><td>{c.seconds.toFixed(1)} s</td></tr><tr><td>Next increment</td><td>{(100*c.next_step).toFixed(3)} pp</td></tr></tbody></table><p className="microcopy">Trial {c.trial} · {c.reason} · {c.decision}</p></div>
 }
 
 function OriginalFluxPanel({data,loading,onRetry}: {data: OriginalFlux|null;loading:boolean;onRetry:()=>void}) {
@@ -364,11 +374,19 @@ export default function App() {
 
   // Draft strings permit an empty number input while the user is editing.
   // Validate and convert to numbers only when starting an optimization.
-  const [columns, setColumns] = useState('128')
-  const [rows, setRows] = useState('176')
+  const [columns, setColumns] = useState('736')
+  const [rows, setRows] = useState('1012')
   const PREVIEW_RAYS = 50_000_000
-  const [distance, setDistance] = useState('1.5')
+  const [distance, setDistance] = useState('0.3')
+  const [nativeOptions, setNativeOptions] = useState({detector_columns:'736',detector_rows:'1030',n_glass:'1.4585',backing_mm:'3',max_thickness_mm:'15',min_radius_mm:'2',allocation:'65',margin_percent:'5',goal:'100',initial_step:'1',min_step:'0.5',max_step:'2',steps_per_trial:'60',linear_maxiter:'500',max_trials:'150',predictor_maxiter:'80',reuse_updates:'4',reuse_drift:'15',warn_gap:'5',stop_gap:'10',patience:'3',min_gain:'0.1'})
+  const [nativeMethod,setNativeMethod] = useState<'dct'|'multigrid'>('dct')
+  const [nativeInexact,setNativeInexact] = useState(false)
+  const [nativeTangent,setNativeTangent] = useState(false)
+  const [nativeStop,setNativeStop] = useState(true)
+  const [nativeKeep,setNativeKeep] = useState(false)
+  const [nativeDetector,setNativeDetector] = useState<File|null>(null)
   const [run, setRun] = useState<Run | null>(null)
+  const isNative = run?.engine === 'nonlinear_conservation'
   const [runBusy, setRunBusy] = useState(false)
   const [runs, setRuns] = useState<Run[]>([])
   const [showProjection, setShowProjection] = useState(false)
@@ -376,20 +394,10 @@ export default function App() {
   const [scoreModel, setScoreModel] = useState<'flux'|'ray'>('flux')
   const [originalFlux, setOriginalFlux] = useState<OriginalFlux|null>(null)
   const [refinement, setRefinement] = useState<Refinement>({ status: 'not_started' })
-  const [refineBusy, setRefineBusy] = useState(false)
-  const [refinementSource, setRefinementSource] = useState('original')
-  const [correctionMode, setCorrectionMode] = useState<'coarse' | 'fine' | 'full'>('fine')
-  const [refinementDetectorPixels, setRefinementDetectorPixels] = useState<256 | 512>(256)
-  const [refinementMaxUm, setRefinementMaxUm] = useState('10')
-  const [refinementEdgeWeight, setRefinementEdgeWeight] = useState('1')
-  const [refinementIterations, setRefinementIterations] = useState('160')
   const [refinementFullLog, setRefinementFullLog] = useState('')
   const refinementLogOffset = useRef(0)
   const refinementLogRef = useRef<HTMLPreElement>(null)
   const refinementLogFollowTail = useRef(true)
-  const [refinementStartRate, setRefinementStartRate] = useState('0.01')
-  const [refinementPatience, setRefinementPatience] = useState('16')
-  const [refinementMinStepUm, setRefinementMinStepUm] = useState('0.001')
   const [meshVariant, setMeshVariant] = useState('original')
   const [variantCatalog, setVariantCatalog] = useState<VariantCatalog>({preferred_variant:'original',variants:[]})
   const [variantBusy, setVariantBusy] = useState(false)
@@ -404,33 +412,6 @@ export default function App() {
   const selectedHasGeometry = !!selectedVariant?.has_geometry
   const selectedImageAvailable = !!selectedVariant?.has_projection && selectedVariant.projection_rays === PREVIEW_RAYS
 
-  // A disabled action must explain *why*. The prior interface silently
-  // disabled this button for any invalid numeric field or stale busy state.
-  const refinementSourceCandidate = variantCatalog.variants.find(v => v.id === refinementSource)
-  const refinementInputErrors: string[] = []
-  if (refineBusy) refinementInputErrors.push('A refinement request is being submitted.')
-  if (refinement.status === 'queued' || refinement.status === 'running')
-    refinementInputErrors.push('A refinement is already running. Wait for completion or cancel it.')
-  if (run && run.columns * run.rows > 400000)
-    refinementInputErrors.push('This run exceeds the 400,000-vertex refinement limit.')
-  if (!/^\d+$/.test(refinementIterations) || Number(refinementIterations) < 5 || Number(refinementIterations) > 10000)
-    refinementInputErrors.push('Max iterations must be a whole number from 5 to 10,000.')
-  if (!Number.isFinite(Number(refinementMaxUm)) || refinementMaxUm.trim() === '' || Number(refinementMaxUm) < 0.25 || Number(refinementMaxUm) > 30)
-    refinementInputErrors.push('Max height correction must be between 0.25 and 30 µm.')
-  if (!Number.isFinite(Number(refinementEdgeWeight)) || refinementEdgeWeight.trim() === '' || Number(refinementEdgeWeight) < 0 || Number(refinementEdgeWeight) > 10)
-    refinementInputErrors.push('Edge weight must be between 0 and 10.')
-  if (!Number.isFinite(Number(refinementStartRate)) || refinementStartRate.trim() === '' || Number(refinementStartRate) < 0.0000001 || Number(refinementStartRate) > 0.5)
-    refinementInputErrors.push('Initial learning rate must be between 0.0000001 and 0.5.')
-  if (!/^\d+$/.test(refinementPatience) || Number(refinementPatience) < 1 || Number(refinementPatience) > 100)
-    refinementInputErrors.push('Early-stop patience must be a whole number from 1 to 100.')
-  if (!Number.isFinite(Number(refinementMinStepUm)) || refinementMinStepUm.trim() === '' || Number(refinementMinStepUm) < 0 || Number(refinementMinStepUm) > 1)
-    refinementInputErrors.push('Minimum height step must be between 0 and 1 µm.')
-  if (refinementSource !== 'original' && (!refinementSourceCandidate?.has_geometry || refinementSourceCandidate.status !== 'complete'))
-    refinementInputErrors.push('Select a completed refinement containing a full surface and plate.')
-  if (refinementSource !== 'original' && correctionMode !== 'full')
-    refinementInputErrors.push('Continuing an existing surface requires FULL (each vertex) correction detail.')
-
-
   const selectedTarget = targets.find(t => t.target_id === selectedTargetId) ?? null
   const hasUnsavedImageEdits = !!selectedTarget &&
     (Object.keys(DEFAULTS) as Array<keyof Settings>).some(key =>
@@ -442,12 +423,19 @@ export default function App() {
     Number(value) >= min && Number(value) <= max
   const validDistance = distance.trim() !== '' && Number.isFinite(Number(distance)) &&
     Number(distance) >= 0.20 && Number(distance) <= 10
-  const validDesignInputs = validInteger(columns, 16, 1024) &&
-    validInteger(rows, 16, 1024) && validDistance
+  const opt = (k:keyof typeof nativeOptions) => Number(nativeOptions[k])
+  const integerOptions: Array<keyof typeof nativeOptions> = ['detector_columns','detector_rows','steps_per_trial','linear_maxiter','max_trials','predictor_maxiter','reuse_updates','patience']
+  const validDesignInputs = validInteger(columns, 16, 2048) && validInteger(rows, 16, 2048) && validDistance &&
+    Object.values(nativeOptions).every(x => x.trim() !== '' && Number.isFinite(Number(x))) &&
+    integerOptions.every(k=>validInteger(nativeOptions[k], k.startsWith('detector')?16:1,k.startsWith('detector')?2048:k==='steps_per_trial'?1000:k==='reuse_updates'||k==='patience'?100:10000)) &&
+    opt('n_glass')>1 && opt('n_glass')<=3 && opt('backing_mm')>0 && opt('backing_mm')<=50 && opt('max_thickness_mm')>opt('backing_mm')+.25 && opt('max_thickness_mm')<=100 && opt('max_thickness_mm')<Number(distance)*1000 && opt('min_radius_mm')>0 && opt('min_radius_mm')<=100 && opt('allocation')>=0 && opt('allocation')<=100 && opt('margin_percent')>=0 && opt('margin_percent')<=50 && opt('goal')>0 && opt('goal')<=100 && opt('min_step')>0 && opt('min_step')<=opt('initial_step') && opt('initial_step')<=opt('max_step') && opt('max_step')<=100 && opt('warn_gap')>=0 && opt('warn_gap')<=opt('stop_gap') && opt('stop_gap')<=100 && opt('min_gain')>=0 && opt('min_gain')<=100 && opt('reuse_drift')>=0 && opt('reuse_drift')<=100
+  function nativeField(k:keyof typeof nativeOptions,label:string,help:string,step='any') {
+    return <div className="number-control" key={k}><HelpLabel label={label} help={help}/><input aria-label={label} type="number" step={step} value={nativeOptions[k]} onChange={e=>setNativeOptions(o=>({...o,[k]:e.target.value}))}/></div>
+  }
 
   // Opening a different run never automatically shows its ray-trace plot.
   useEffect(() => {
-    setShowProjection(false); setMeshVariant('original'); setRefinementSource('original')
+    setShowProjection(false); setMeshVariant('original')
     setVariantCatalog({preferred_variant:'original',variants:[]})
     lastAutoSelectedRefinement.current = null
     setVariantPerformance(null)
@@ -455,7 +443,7 @@ export default function App() {
   }, [project?.project_id, run?.id])
 
   useEffect(() => {
-    if (!project || !run || run.status !== 'complete') return
+    if (!project || !run || run.status !== 'complete' || run.engine === 'nonlinear_conservation') return
     let live = true
     const projectId = project.project_id
     const runId = run.id
@@ -484,7 +472,7 @@ export default function App() {
   // All completed OT/Ceres surfaces receive an independent deterministic
   // baseline, including historical runs generated before the flux-first update.
   useEffect(() => {
-    if (!project || !run || run.status !== 'complete') return
+    if (!project || !run || run.status !== 'complete' || run.engine === 'nonlinear_conservation') return
     let active=true
     let timer:ReturnType<typeof setTimeout> | undefined
     const url=`/api/projects/${project.project_id}/runs/${run.id}/flux`
@@ -574,7 +562,9 @@ export default function App() {
     const recentRuns = await jsonOrError<Run[]>(await fetch(`/api/projects/${id}/runs`))
     setRuns(recentRuns)
     // Prefer a completed mesh for the object-first view. Active jobs remain in Design.
-    const displayRun = recentRuns.find(r => r.status === 'complete') ?? recentRuns[0]
+    const activeRun = recentRuns.find(r => ['queued','running'].includes(r.status))
+    const displayRun = activeRun ?? recentRuns.find(r => r.status === 'complete') ?? recentRuns[0]
+    if (activeRun) setStage('design')
     if (displayRun) setRun(displayRun)
     setRecentProjects(await loadProjects())
     localStorage.setItem('rune:lastProject', id)
@@ -757,26 +747,37 @@ export default function App() {
     setStage('prepare')
   }
 
+  useEffect(()=>{setNativeDetector(null)},[project?.project_id,selectedTargetId])
+
   async function startOptimization() {
     if (!project || !selectedTargetId) return
     if (!validDesignInputs) {
-      setError('Enter valid surface dimensions and screen distance (0.20–10 m).')
+      setError('Check nonlinear solver settings: grid dimensions, physical limits and ordered continuation increments.')
       return
     }
     setError(''); setRunBusy(true)
     try {
+      let detectorId: string | undefined
+      if (nativeDetector) {
+        const form = new FormData(); form.append('file',nativeDetector)
+        const detector=await jsonOrError<{detector_id:string;columns:number;rows:number}>(await fetch(`/api/projects/${project.project_id}/targets/${selectedTargetId}/native-detector`,{method:'POST',body:form}))
+        if (detector.columns!==opt('detector_columns') || detector.rows!==opt('detector_rows')) throw new Error(`Exact detector is ${detector.columns} × ${detector.rows}; update detector dimensions to match.`)
+        detectorId=detector.detector_id
+      }
       const data = await jsonOrError<{ run_id: string }>(await fetch(
         `/api/projects/${project.project_id}/runs`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             target_id: selectedTargetId,
             object_id: project.object.id, face_id: 'front',
-            columns: Number(columns), rows: Number(rows), rays: PREVIEW_RAYS,
-            distance_m: Number(distance),
+            columns: Number(columns), rows: Number(rows), distance_m: Number(distance),
+            ...Object.fromEntries(Object.entries(nativeOptions).map(([k,v])=>[k,Number(v)/(['allocation','goal','initial_step','min_step','max_step','reuse_drift','warn_gap','stop_gap','min_gain'].includes(k)?100:1)])),
+            method:nativeMethod,inexact:nativeInexact,tangent_predictor:nativeTangent,optical_stop:nativeStop,keep_irradiance:nativeKeep,detector_id:detectorId,
           }),
         }))
       const result = await jsonOrError<Run>(await fetch(`/api/projects/${project.project_id}/runs/${data.run_id}`))
       setRun(result)
+      setRuns(previous=>[result,...previous.filter(r=>r.id!==result.id)])
       setStage('design')
     } catch (err) { setError(err instanceof Error ? err.message : 'Unable to start run') }
     finally { setRunBusy(false) }
@@ -799,7 +800,7 @@ export default function App() {
   // A previously optimized mesh can be re-raytraced to produce clean Update C
   // images, without another C++ optimization run.
   async function renderExistingProjection() {
-    if (!project || !run || run.status !== 'complete') return
+    if (!project || !run || run.status !== 'complete' || run.engine === 'nonlinear_conservation') return
     setError('')
     try {
       await jsonOrError<{ projection_status: string }>(await fetch(
@@ -843,7 +844,7 @@ export default function App() {
 
   // The original/refined geometry stays separate, as does independent ray validation.
   useEffect(() => {
-    if (!project || !run || run.status !== 'complete') {
+    if (!project || !run || run.status !== 'complete' || run.engine === 'nonlinear_conservation') {
       setRefinement({ status: 'not_started' })
       return
     }
@@ -880,42 +881,7 @@ export default function App() {
     }
     void poll()
     return () => { active = false; if (timer) clearTimeout(timer) }
-  }, [project?.project_id, run?.id, run?.status, refineBusy])
-
-  async function refineSurface() {
-    if (!project || !run || run.status !== 'complete' || refinementInputErrors.length > 0) return
-    setRefineBusy(true)
-    setError('')
-    refinementLogOffset.current = 0
-    setRefinementFullLog('')
-    refinementLogFollowTail.current = true
-    try {
-      await jsonOrError(await fetch(
-        `/api/projects/${project.project_id}/runs/${run.id}/refinement`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            source_variant: refinementSource,
-            iterations: Number(refinementIterations),
-            learning_rate: Number(refinementStartRate),
-            early_stop_patience: Number(refinementPatience),
-            min_height_step_um: Number(refinementMinStepUm),
-            max_delta_um: Number(refinementMaxUm),
-            correction_mode: correctionMode,
-            samples_per_face: 9, // Deprecated legacy CLI field; exact-flux renderer ignores it.
-            face_samples: 0,
-            detector_pixels: refinementDetectorPixels,
-            edge_weight: Number(refinementEdgeWeight),
-            training_sigma: 0,
-          }),
-        }))
-      setRefinement({ status: 'queued', progress_percent: 0, source_variant_id: refinementSource })
-      setRefinementSource('original') // Explicit choice for the next experiment, never silently continue the new latest.
-      setMeshVariant('original')
-      setVariantRefresh(n => n+1)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to start refinement')
-    } finally { setRefineBusy(false) }
-  }
+  }, [project?.project_id, run?.id, run?.status])
 
   async function cancelRefinement() {
     if (!project || !run) return
@@ -930,8 +896,19 @@ export default function App() {
     try {
       await jsonOrError<{ cancel_requested: boolean }>(await fetch(
         `/api/projects/${project.project_id}/runs/${run.id}/cancel`, { method: 'POST' }))
+      if (isNative) setRun(current=>current?{...current,stop_requested:true}:current)
     } catch (err) { setError(err instanceof Error ? err.message : 'Cancel failed') }
   }
+  async function resumeOptimization() {
+    if (!project || !run || !run.can_resume) return
+    setRunBusy(true);setError('')
+    try {
+      await jsonOrError(await fetch(`/api/projects/${project.project_id}/runs/${run.id}/resume`,{method:'POST'}))
+      setRun(await jsonOrError<Run>(await fetch(`/api/projects/${project.project_id}/runs/${run.id}`)))
+    } catch(err){setError(err instanceof Error?err.message:String(err))} finally {setRunBusy(false)}
+  }
+  const nativeAssetUrl=(name:string)=>project&&run?`/api/projects/${project.project_id}/runs/${run.id}/native-assets/${name}`:'#'
+
 
   const assetUrl = (name: string) => project && run
     ? `/api/projects/${project.project_id}/runs/${run.id}/assets/${name}` : '#'
@@ -998,7 +975,7 @@ export default function App() {
   const workspaceActions: Array<{ id: WorkspaceAction; icon: string; label: string }> = project
     ? [
         { id: 'edit', icon: '▧', label: project.has_source ? 'Edit Image' : 'Upload Image' },
-        ...(targets.length ? [{ id: 'design' as const, icon: '◇', label: 'Generate / Refine' }] : []),
+        ...(targets.length ? [{ id: 'design' as const, icon: '◇', label: 'Generate Surface' }] : []),
         ...(run?.status === 'complete' ? [
           { id: 'projection' as const, icon: '◉', label: 'Projection' },
           { id: 'variants' as const, icon: '▤', label: 'Surface Variants' },
@@ -1301,23 +1278,50 @@ export default function App() {
               {selectedTarget && <img className="design-target-preview" src={selectedTarget.preview_url} alt={selectedTarget.name} />}
               <p className="microcopy">Only the saved target is used for surface generation.</p>
             </section>
-            <section className="design-panel"><div className="group-label">MESH RESOLUTION & OPTICAL DISTANCE</div>
-              <div className="number-control"><HelpLabel label="Surface columns" help="Number of horizontal mesh vertices used to reconstruct the physical optical surface. Increasing this can represent finer geometry but costs memory and optimization time. Independent of the OT target-grid resolution." /><input aria-label="Surface columns" type="number" min={16} max={1024}
-                value={columns} aria-invalid={!validInteger(columns, 16, 1024)}
+            <section className="design-panel"><div className="group-label">MESH RESOLUTION & OPTICAL DESIGN</div>
+              <div className="number-control"><HelpLabel label="Surface columns" help="Number of horizontal mesh vertices used to reconstruct the physical optical surface. Increasing this can represent finer geometry but costs memory and optimization time. Independent of detector resolution. The nonlinear mesh stays fixed for the entire run." /><input aria-label="Surface columns" type="number" min={16} max={2048}
+                value={columns} aria-invalid={!validInteger(columns, 16, 2048)}
                 onChange={e => setColumns(e.target.value)}
-                onBlur={() => { if (validInteger(columns, 16, 1024)) setColumns(String(Number(columns))) }} /></div>
-              <div className="number-control"><HelpLabel label="Surface rows" help="Number of vertical mesh vertices used for the physical glass surface. More rows increase geometric detail and computation." /><input aria-label="Surface rows" type="number" min={16} max={1024}
-                value={rows} aria-invalid={!validInteger(rows, 16, 1024)}
+                onBlur={() => { if (validInteger(columns, 16, 2048)) setColumns(String(Number(columns))) }} /></div>
+              <div className="number-control"><HelpLabel label="Surface rows" help="Number of vertical mesh vertices used for the physical glass surface. More rows increase geometric detail and computation." /><input aria-label="Surface rows" type="number" min={16} max={2048}
+                value={rows} aria-invalid={!validInteger(rows, 16, 2048)}
                 onChange={e => setRows(e.target.value)}
-                onBlur={() => { if (validInteger(rows, 16, 1024)) setRows(String(Number(rows))) }} /></div>
+                onBlur={() => { if (validInteger(rows, 16, 2048)) setRows(String(Number(rows))) }} /></div>
               <div className="number-control"><HelpLabel label="Screen distance (m)" help="Distance from the flat entrance face of the glass to the detector plane. Changing this means solving a different optical surface, not zooming." /><input aria-label="Screen distance (m)" type="number" min={0.20} max={10} step={0.05}
                 value={distance} aria-invalid={!validDistance}
                 onChange={e => setDistance(e.target.value)}
                 onBlur={() => { if (validDistance) setDistance(String(Number(distance))) }} /></div>
               <p className="microcopy">Measured from the flat glass entrance face to the projection screen. Changing this creates a <strong>new optimized surface</strong>; it is not a visual zoom.</p>
-              {!validDesignInputs && <p className="field-warning">Enter valid surface dimensions and screen distance (0.20–10 m).</p>}
-              <p className="microcopy">The existing image optimizer uses 10 Ceres passes, fused silica, and a 3 mm backing. 128 × 176 is a quick draft; 256 × 352 is a tested higher-detail option. Resolutions up to 1024 × 1024 can require substantial memory and computation. Inspect uses unsmoothed deterministic flux by default; optional Monte Carlo images are generated on request.</p>
-              {(Number(columns) * Number(rows) > 350000) && <p className="field-warning">HIGH-COST CONFIGURATION: large surface meshes may need substantial RAM. The surface is scored with independent deterministic flux rendering after generation.</p>}
+              {nativeField('detector_columns','Detector columns','Independent detector width in pixels.','1')}
+              {nativeField('detector_rows','Detector rows','Independent detector height in pixels.','1')}
+              {nativeField('n_glass','Refractive index','Homogeneous optical material index. Default fused silica.')}
+              {nativeField('backing_mm','Minimum backing (mm)','Physical minimum height above flat entrance.')}
+              {nativeField('max_thickness_mm','Maximum blank thickness (mm)','Includes 0.25 mm top clearance.')}
+              {nativeField('min_radius_mm','Minimum curvature radius (mm)','Physical principal curvature limit.')}
+              <div className="group-label">NONLINEAR CONSERVATION</div>
+              {nativeField('goal','Target density (%)','Requested contrast mixture; not guaranteed achieved density.')}
+              {nativeField('min_step','Minimum density increment (pp)','Smallest continuation increment before numerical termination.')}
+              <div className="number-control"><HelpLabel label="Linear preconditioner" help="DCT is the validated baseline. Variable-coefficient multigrid operates inside the linear solve only; no nonlinear remeshing."/><select value={nativeMethod} onChange={e=>setNativeMethod(e.target.value as 'dct'|'multigrid')}><option value="dct">DCT · BASELINE</option><option value="multigrid">VARIABLE-COEFFICIENT MULTIGRID · EXPERIMENTAL</option></select></div>
+              <label><input type="checkbox" checked={nativeInexact} onChange={e=>setNativeInexact(e.target.checked)}/> Adaptive inexact Newton</label>
+              <label><input type="checkbox" checked={nativeTangent} onChange={e=>setNativeTangent(e.target.checked)}/> Implicit-tangent predictor</label>
+              <label><input type="checkbox" checked={nativeStop} onChange={e=>setNativeStop(e.target.checked)}/> Stop outer continuation on sustained effective-density stagnation</label>
+              <details><summary>Advanced nonlinear settings</summary>
+                {nativeField('allocation','Downward headroom (%)','Initial allocation, remainder upward.')}
+                {nativeField('margin_percent','Detector margin per side (%)','Physical detector expansion around aperture.')}
+                {nativeField('initial_step','Initial increment (pp)','Initial density step.')}
+                {nativeField('max_step','Maximum increment (pp)','Upper continuation increment.')}
+                {nativeField('steps_per_trial','Newton updates per trial','Numerical budget, not an image acceptance criterion.','1')}
+                {nativeField('linear_maxiter','LSMR iterations','Maximum iterations per linear solve.','1')}
+                {nativeField('max_trials','Continuation trial budget','Maximum trial count.','1')}
+                {nativeField('predictor_maxiter','Tangent predictor LSMR budget','Used when implicit tangent is enabled.','1')}
+                {nativeMethod==='multigrid' && <>{nativeField('reuse_updates','Multigrid reuse count','Maximum uses before rebuilding.','1')}{nativeField('reuse_drift','Multigrid coefficient drift (%)','Rebuild on coefficient change.')}</>}
+                {nativeStop && <>{nativeField('warn_gap','Density gap warning (pp)','Informational warning.')}{nativeField('stop_gap','Density gap stop (pp)','Outer continuation only.')}{nativeField('patience','Consecutive stagnant trials','Required before outer termination.','1')}{nativeField('min_gain','Stagnant gain (pp)','Maximum gain counted as stagnant.')}</>}
+                <label><input type="checkbox" checked={nativeKeep} onChange={e=>setNativeKeep(e.target.checked)}/> Retain raw irradiance arrays</label>
+                <div className="number-control"><HelpLabel label="Exact detector array (.npy, optional)" help="For controlled research, use a finite bottom-up detector array at the specified dimensions. Overrides the saved target density only for this run."/><input type="file" accept=".npy" key={selectedTargetId??'none'} onChange={e=>setNativeDetector(e.target.files?.[0]??null)}/></div>
+              </details>
+              {!validDesignInputs && <p className="field-warning">Check physical limits, detector dimensions and continuation settings.</p>}
+              <p className="microcopy">Direct nonlinear Snell conservation, corner-aware Newton directions and independent optical evaluation. No OT/Ceres, Adam or coarse-to-fine surface optimization. Multigrid, inexact solves and tangent prediction are experimental efficiency options; DCT remains the reference.</p>
+              {(Number(columns) * Number(rows) > 350000) && <p className="field-warning">HIGH-COST CONFIGURATION: large meshes can require substantial RAM, computation and 3D viewer memory.</p>}
               <button className="primary" disabled={!selectedTargetId || !validDesignInputs || runBusy || ['queued','running'].includes(run?.status ?? '')}
                 onClick={() => void startOptimization()}>
                 {runBusy ? 'LAUNCHING…' : '▶ GENERATE SURFACE'}
@@ -1329,14 +1333,22 @@ export default function App() {
             {run && <>
               <p className="microcopy">{run.stage}</p>
               {run.error && <p className="error">{run.error}</p>}
+              {isNative && run.native_progress && <div className="microcopy" role="status"><strong>{run.native_progress.event.replaceAll('_',' ').toUpperCase()}</strong>{run.native_progress.trial!=null?` · Trial ${run.native_progress.trial}`:''}{run.native_progress.update!=null?` · Newton ${run.native_progress.update}${run.native_progress.budget?` / ${run.native_progress.budget}`:''}`:''}{run.native_progress.requested!=null?` · Requested ${(100*run.native_progress.requested).toFixed(3)}%`:''}{run.native_progress.applied_rms_um!=null?` · Applied RMS ${run.native_progress.applied_rms_um.toPrecision(4)} µm`:''}{run.native_progress.elapsed_seconds!=null?` · Session ${(run.native_progress.elapsed_seconds/60).toFixed(1)} min`:''}{run.native_progress.stats && <div>Interior RMS {(100*run.native_progress.stats.interior_rms).toFixed(5)}% · analytical det {run.native_progress.stats.min_det_central.toExponential(4)} · discrete det {run.native_progress.stats.min_map_jacobian.toExponential(4)} · boundary {(1e6*run.native_progress.stats.max_boundary_error_m).toFixed(2)} µm</div>}</div>}
               <pre className="run-log">{run.log || 'Waiting for the numerical engine…'}</pre>
-              {['queued','running'].includes(run.status) && <button className="mini-button" onClick={() => void cancelOptimization()}>CANCEL RUN</button>}
+              {['queued','running'].includes(run.status) && <button className="mini-button" disabled={run.stop_requested} onClick={() => void cancelOptimization()}>{isNative ? (run.stop_requested?'STOP REQUESTED · FINISHING TRIAL':'STOP AFTER CURRENT TRIAL'):'CANCEL RUN'}</button>}
+              {isNative && run.can_resume && <button className="mini-button" disabled={runBusy} onClick={()=>void resumeOptimization()}>RESUME SAVED CHECKPOINT</button>}
+              {isNative && run.native_latest && <section className="design-panel" style={{marginTop:16}}>
+                <div className="group-label">LATEST COMMITTED CONTINUATION</div>
+                <NativeMetrics completion={run.native_latest}/>
+                <div className="projection-images"><div className="projection-image-card"><div className="projection-image-title">SOLVER TARGET</div><img src={nativeAssetUrl('target.png')} alt="Exact solver target"/></div><div className="projection-image-card"><div className="projection-image-title">LATEST COMMITTED PROJECTION</div><img src={`${nativeAssetUrl('projection.png')}?stage=${run.native_stage}`} alt="Latest independent projection"/></div></div>
+                <div className="tool-row"><a className="mini-button" href={nativeAssetUrl('console.log')} download>FULL CONSOLE</a><a className="mini-button" href={nativeAssetUrl('events.jsonl')} download>STRUCTURED EVENTS</a><a className="mini-button" href={nativeAssetUrl('determinants.npz')} download>DETERMINANT FIELDS</a><a className="mini-button" href={nativeAssetUrl('surface.npz')} download>SURFACE CHECKPOINT</a></div>
+              </section>}
               {run.status === 'complete' && <div className="tool-row">
-                <button className="primary" onClick={() => { setMeshVariant('original'); setStage('workspace') }}>INSPECT ORIGINAL RESULT →</button>
-                {refinement.status === 'complete' && variantCatalog.variants.some(v => v.id === 'latest' && v.has_geometry) && <button className="primary"
+                <button className="primary" onClick={() => { setMeshVariant('original'); setStage('workspace') }}>{isNative?'INSPECT NONLINEAR RESULT →':'INSPECT ORIGINAL RESULT →'}</button>
+                {!isNative && refinement.status === 'complete' && variantCatalog.variants.some(v => v.id === 'latest' && v.has_geometry) && <button className="primary"
                   onClick={() => { setMeshVariant('latest'); setStage('workspace') }}>INSPECT LATEST REFINEMENT →</button>}
               </div>}
-              {run.status === 'complete' && <section className="design-panel" aria-label="Refinement results" style={{ marginTop: 16 }}>
+              {!isNative && run.status === 'complete' && <section className="design-panel" aria-label="Refinement results" style={{ marginTop: 16 }}>
                 <div className="group-label">SAVED REFINEMENT RESULTS</div>
                 <div className="number-control">
                   <HelpLabel label="Refinement result" help="Choose any completed refinement to review its own training and independent optical measurements. This also selects the surface initially shown in Inspect. New completed refinements are selected automatically; this does not change the preferred saved surface." />
@@ -1361,76 +1373,9 @@ export default function App() {
                 <div className="tool-row"><button type="button" className="mini-button"
                   onClick={() => setStage('workspace')}>INSPECT SELECTED SURFACE</button></div>
               </section>}
-              {run.status === 'complete' && <section className="design-panel" style={{ marginTop: 16 }}>
-                <div className="group-label">RENDERING-GUIDED REFINEMENT</div>
-                <p className="microcopy">The differentiable flux model optimizes the surface against the prepared target. Independent forward-only flux scoring is primary; paired ray tracing checks whether the improvement persists in a second implementation. Every attempt is preserved.</p>
-                {['not_started','complete','failed','cancelled','interrupted'].includes(refinement.status) && <>
-                  <div className="tool-row" style={{ alignItems: 'end', flexWrap: 'wrap', gap: 12 }}>
-                    <div className="number-control"><HelpLabel label="Correction detail" help="Density of trainable surface corrections: coarse uses a small control grid; fine uses approximately half the surface grid; full adjusts each vertex." />
-                      <select aria-label="Correction detail" value={correctionMode} onChange={e => setCorrectionMode(e.target.value as 'coarse' | 'fine' | 'full')}>
-                        <option value="coarse">COARSE (32×44)</option>
-                        <option value="fine">FINE (HALF VERTEX GRID)</option>
-                        <option value="full">FULL (EACH VERTEX)</option>
-                      </select>
-                    </div>
-                    <div className="number-control"><HelpLabel label="Training / validation detector" help="Numerical pixels along each side of the exact-flux training detector and independent validation. 512 retains finer detail but requires more compute, not more per-triangle ray samples." />
-                      <select aria-label="Training / validation detector" value={refinementDetectorPixels} onChange={e => setRefinementDetectorPixels(Number(e.target.value) as 256 | 512)}>
-                        <option value={256}>256 × 256 (reference)</option>
-                        <option value={512}>512 × 512 (fine detail)</option>
-                      </select>
-                    </div>
-                    <div className="number-control"><HelpLabel label="Max height correction (µm)" help="Maximum allowed change of the optical surface height relative to the original Ceres solution, measured in micrometers. The solver may use far less." />
-                      <input aria-label="Max height correction (µm)" type="number" min="0.25" max="30" step="0.5" value={refinementMaxUm}
-                        onChange={e => setRefinementMaxUm(e.target.value)}/>
-                    </div>
-                    <div className="number-control"><HelpLabel label="Edge weight" help="Strength of the edge-gradient term relative to the image-intensity loss during refinement. This is not semantic understanding of important edges." />
-                      <input aria-label="Edge weight" type="number" min="0" max="10" step="0.1" value={refinementEdgeWeight}
-                        onChange={e => setRefinementEdgeWeight(e.target.value)}/>
-                    </div>
-                    <div className="number-control"><HelpLabel label="Max iterations" help="Maximum number of adaptive refinement steps. The solver may stop sooner when progress stays negligible." />
-                      <input aria-label="Max iterations" type="number" min="5" max="10000" step="1" value={refinementIterations}
-                        onChange={e => setRefinementIterations(e.target.value)}/>
-                    </div>
-                    <div className="number-control"><HelpLabel label="Initial learning rate" help="Initial proposed optimization step size. Backtracking tests smaller steps if a proposal fails to reduce the training objective." />
-                      <input aria-label="Initial learning rate" type="number" min="0.0000001" max="0.5" step="any" value={refinementStartRate}
-                        onChange={e => setRefinementStartRate(e.target.value)}/>
-                    </div>
-                    <div className="number-control"><HelpLabel label="Early-stop patience" help="Number of consecutive low-progress attempts permitted before the optimizer stops. Increasing it can allow longer searches." />
-                      <input aria-label="Early-stop patience" type="number" min="1" max="100" step="1" value={refinementPatience}
-                        onChange={e => setRefinementPatience(e.target.value)}/>
-                    </div>
-                    <div className="number-control"><HelpLabel label="Min height step (µm)" help="Height-change threshold for determining negligible geometric progress, expressed in micrometers." />
-                      <input aria-label="Min height step (µm)" type="number" min="0" max="1" step="any" value={refinementMinStepUm}
-                        onChange={e => setRefinementMinStepUm(e.target.value)}/>
-                    </div>
-                  </div>
-                  {refinementDetectorPixels === 512 && <p className="field-warning">512×512 uses 4× as many detector pixels as 256×256. Exact flux integration uses projected triangle/pixel overlap, not per-triangle ray samples. Higher detector resolution still increases compute and memory costs; independent validation uses the same 512×512 detector.</p>}
-                  <p className="microcopy">The learning rate is an initial proposal, not a fixed step: the solver tries smaller steps when needed. It stops after the patience limit of negligible loss/height improvement or when the iteration budget is reached. Higher budgets can take substantially longer.</p>
-                  <div className="number-control" style={{ maxWidth: 440 }}>
-                    <HelpLabel label="Refinement starting surface" help="Restart from the original OT/Ceres mesh, or continue from a completed saved refinement. Continuation restores the previous geometry precisely and retains the original-surface displacement limit. Only FULL correction detail supports exact continuation." />
-                    <select aria-label="Refinement starting surface" value={refinementSource} onChange={e => {
-                      setRefinementSource(e.target.value)
-                      if (e.target.value !== 'original') setCorrectionMode('full')
-                    }}>
-                      <option value="original">RESTART FROM ORIGINAL OT/CERES</option>
-                      {variantCatalog.variants.filter(v => v.has_geometry && v.status === 'complete').map(v =>
-                        <option value={v.id} key={v.id}>CONTINUE FROM {refinementName(v)} · {v.is_latest ? 'LATEST' : 'ARCHIVED'}</option>)}
-                    </select>
-                  </div>
-                  <p className="microcopy">{refinementSource === 'original'
-                    ? 'A new independent experiment begins from the original OT/Ceres surface.'
-                    : 'Continuation initializes from the chosen candidate, but the height correction limit stays measured from the original OT/Ceres surface. If the parent exceeds the limit, increase the limit rather than resetting its reference.'}
-                    {' '}Every attempt is archived non-destructively in the same design run.</p>
-                  <p className="microcopy">Training detector: {refinementDetectorPixels} × {refinementDetectorPixels} pixels. The prediction uses geometric refraction without digital smoothing.</p>
-
-                  <div className="tool-row" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
-                    <button type="button" className="mini-button" disabled={refinementInputErrors.length > 0}
-                      onClick={() => void refineSurface()}>{refineBusy ? 'STARTING…' : 'RUN REFINEMENT'}</button>
-                    <span className="muted" role="status">{refinementInputErrors.length ? 'Needs attention' : 'Ready · previous refinements preserved'}</span>
-                  </div>
-                  {refinementInputErrors.length > 0 && <div className="field-warning" role="alert" aria-label="Refinement action unavailable">{refinementInputErrors.map(reason => <div key={reason}>{reason}</div>)}</div>}
-                </>}
-                {run.columns * run.rows > 400000 && <p className="field-warning">Experimental refinement currently supports up to 400,000 surface vertices. The original Ceres optimizer still supports 1,024 × 1,024.</p>}
+              {!isNative && run.status === 'complete' && <section className="design-panel" style={{ marginTop: 16 }}>
+                <div className="group-label">HISTORICAL REFINEMENT RECORD</div>
+                <p className="microcopy">Previous results and their full logs remain available. New optimization uses nonlinear conservation in Generate Surface above.</p>
                 {['queued','running'].includes(refinement.status) && <>
                   <p className="microcopy">REFINEMENT: {refinement.status.toUpperCase()} · {(refinement.progress_percent ?? 0).toFixed(1)}%</p>
                   <button type="button" className="mini-button" onClick={() => void cancelRefinement()}>CANCEL REFINEMENT</button>
@@ -1481,12 +1426,13 @@ export default function App() {
               <div><strong>{project.name || 'Untitled Card'}</strong></div>
             </div>
             <div className="rune-viewport-frame">
-              <GlassViewer key={`${project?.project_id}-${run.id}-${meshVariant}`}
+              <GlassViewer key={`${project?.project_id}-${run.id}-${meshVariant}-${run.native_stage??''}`}
+                legacyCollar={!isNative}
                 plateUrl={selectedHasGeometry ? variantAssetUrl(meshVariant, 'refined_plate.obj') : assetUrl('optimized_plate.obj')}
                 surfaceUrl={selectedHasGeometry ? variantAssetUrl(meshVariant, 'refined_surface.obj') : assetUrl('optimized_surface.obj')} overlay={viewportChrome} />
             </div>
 
-            <section className="variant-panel" id="rune-variants" aria-label="Surface variants">
+            {isNative ? <section className="variant-panel" id="rune-variants" aria-label="Nonlinear surface"><div className="group-label">NONLINEAR CONSERVATION · SAVED SURFACE</div>{run.native_latest && <NativeMetrics completion={run.native_latest}/>}<p className="microcopy">The 3D mesh and export preserve the optimized physical heights and flat entrance face. No post-optimization translation or remeshing.</p>{run.can_resume && <button className="mini-button" onClick={()=>{setStage('design');void resumeOptimization()}}>RESUME SAVED CHECKPOINT</button>}</section> : <section className="variant-panel" id="rune-variants" aria-label="Surface variants">
               <div className="group-label">SURFACE VARIANTS · {variantCatalog.variants.length} RECORDED REFINEMENT ATTEMPTS</div>
               <label className="number-control">Viewing surface
                 <select value={meshVariant} onChange={e => {setMeshVariant(e.target.value);setShowProjection(false)}}>
@@ -1512,14 +1458,12 @@ export default function App() {
               <p className="microcopy">Preferred surface: <strong>{variantCatalog.preferred_variant === 'original' ? 'ORIGINAL OT/CERES' : preferredVariant ? `${refinementName(preferredVariant).toUpperCase()} · ${preferredVariant.is_latest ? 'LATEST' : 'ARCHIVED'}` : 'LOADING REFINEMENT'}</strong>. Changing the viewed surface does not change the preferred selection.</p>
               <div className="tool-row">
                 <button type="button" className="mini-button" disabled={variantBusy || variantCatalog.preferred_variant === meshVariant} onClick={() => void preferVariant(meshVariant)}>SET AS PREFERRED</button>
-                <button type="button" className="mini-button" disabled={variantBusy || !selectedVariant || !selectedVariant.has_geometry || selectedVariant.status !== 'complete'}
-                  onClick={() => { setRefinementSource(meshVariant); setCorrectionMode('full'); setStage('design') }}>REFINE FROM SELECTED SURFACE</button>
                 <button type="button" className="mini-button" onClick={() => setMeshVariant(variantCatalog.preferred_variant)}>VIEW PREFERRED</button>
                 <button type="button" className="mini-button" onClick={() => setVariantRefresh(n => n+1)}>REFRESH HISTORY</button>
               </div>
               <p className="microcopy">All saved candidates remain selectable, including those that did not improve optical quality.</p>
               {variantCatalog.variants.some(v => !v.has_geometry) && <p className="microcopy">Recorded attempts without complete mesh files: {variantCatalog.variants.filter(v => !v.has_geometry).map(v => `${refinementName(v)} · ${v.created_at ? dateLabel(v.created_at) : v.id.slice(0,8)} (${v.status})`).join('; ')}. These remain recorded but cannot be viewed as 3D geometry.</p>}
-            </section>
+            </section>}
             <div className="inspect-actions" id="rune-projection">
               <div>
                 <div className="group-label">PROJECTION</div>
@@ -1541,15 +1485,15 @@ export default function App() {
             {showProjection && project && <SimpleProjectionPanel
               key={`${project.project_id}-${run.id}-${meshVariant}`}
               model={inspectModel} onModelChange={setInspectModel}
-              targetUrl={`/api/projects/${project.project_id}/targets/${run.target_id}/preview`}
+              targetUrl={isNative?nativeAssetUrl('target.png'):`/api/projects/${project.project_id}/targets/${run.target_id}/preview`}
               projectionUrl={inspectModel==='flux'
                 ? (meshVariant==='original'
                   ? `/api/projects/${project.project_id}/runs/${run.id}/flux/projection.png`
                   : variantAssetUrl(meshVariant, 'flux_projection.png'))
                 : (meshVariant === 'original' ? assetUrl('projection.png') : variantAssetUrl(meshVariant, 'projection.png'))}
-              label={meshVariant === 'original' ? 'ORIGINAL OT/CERES' : (selectedVariant ? refinementName(selectedVariant) : 'SELECTED SURFACE')}
+              label={isNative?'NONLINEAR CONSERVATION':meshVariant === 'original' ? 'ORIGINAL OT/CERES' : (selectedVariant ? refinementName(selectedVariant) : 'SELECTED SURFACE')}
               ready={inspectModel==='flux'
-                ? (meshVariant==='original' ? originalFlux?.status==='ready'
+                ? (meshVariant==='original' ? (isNative?!!run.native_preview_ready:originalFlux?.status==='ready')
                   : variantPerformance?.status==='ready' && !!variantPerformance?.metrics?.deterministic_flux_1b)
                 : (meshVariant === 'original'
                     ? run.projection_status === 'ready' && run.projection_rays === PREVIEW_RAYS

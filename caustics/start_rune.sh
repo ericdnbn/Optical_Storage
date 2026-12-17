@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Rune Studio local developer launcher. Run from anywhere: ./start_rune.sh
-# Always activate glass-meep for API/solver; separately resolve PyTorch refinement Python.
+# Always activate glass-meep for API and nonlinear solver.
 # Diagnostic-only: ./start_rune.sh --check
 # Faster restart: ./start_rune.sh --skip-build
 set -Eeuo pipefail
@@ -105,7 +105,7 @@ say "API environment: ${CONDA_PREFIX:-$API_PREFIX}"
 say "API interpreter: $API_PYTHON"
 
 api_imports_ok() {
-  "$API_PYTHON" -c 'import fastapi,uvicorn,numpy,scipy,matplotlib,PIL,multipart; from pydantic import model_validator' >/dev/null 2>&1
+  "$API_PYTHON" -c 'import fastapi,uvicorn,numpy,scipy,numba,matplotlib,PIL,multipart; from pydantic import model_validator' >/dev/null 2>&1
 }
 if ! api_imports_ok; then
   if [ "$CHECK_ONLY" -eq 1 ]; then
@@ -113,49 +113,16 @@ if ! api_imports_ok; then
   else
     say 'Installing missing API dependencies into the selected Python environment...'
     "$API_PYTHON" -m pip install 'fastapi>=0.110' 'pydantic>=2' 'uvicorn[standard]' \
-      'python-multipart' numpy pillow scipy matplotlib || fail 'API dependency installation failed. Check your connection and permissions.'
+      'python-multipart' numpy pillow scipy numba matplotlib || fail 'API dependency installation failed. Check your connection and permissions.'
     api_imports_ok || fail 'API imports still fail after installation. Check the Python environment and installed versions.'
   fi
 fi
 
-refine_imports_ok() {
-  local python_bin="$1"
-  [ -x "$python_bin" ] && "$python_bin" -c 'import torch,numpy,matplotlib,PIL' >/dev/null 2>&1
-}
-REFINE_PYTHON=""
+# Historical run inspection remains available; no automatic PyTorch setup.
+# If explicitly configured, the old refinement interpreter can still be used
+# for legacy project operations only.
 if [ -n "${RUNE_REFINEMENT_PYTHON:-}" ]; then
-  if refine_imports_ok "$RUNE_REFINEMENT_PYTHON"; then
-    REFINE_PYTHON="$RUNE_REFINEMENT_PYTHON"
-  else
-    say "Previously configured refinement Python is unavailable or missing dependencies: $RUNE_REFINEMENT_PYTHON"
-    say 'Searching for a working interpreter instead of using that stale path.'
-  fi
-fi
-if [ -z "$REFINE_PYTHON" ] && refine_imports_ok "$API_PYTHON"; then REFINE_PYTHON="$API_PYTHON"; fi
-CONDA_REFINE="$(find_named_conda_python rune-refine || true)"
-if [ -z "$REFINE_PYTHON" ] && [ -n "$CONDA_REFINE" ] && refine_imports_ok "$CONDA_REFINE"; then
-  REFINE_PYTHON="$CONDA_REFINE"
-fi
-if [ -z "$REFINE_PYTHON" ]; then
-  if [ "$CHECK_ONLY" -eq 1 ]; then
-    say 'No working PyTorch interpreter found. Normal startup will install/provision it if possible.'
-  else
-    if [ -z "$CONDA_REFINE" ]; then
-      command -v conda >/dev/null 2>&1 || fail 'No PyTorch interpreter and no conda available. Activate a Python environment with PyTorch, or install conda.'
-      say 'Creating isolated rune-refine environment (Python 3.11); this is a one-time setup...'
-      conda create -y -n rune-refine 'python=3.11' pip || fail 'Could not create rune-refine conda environment.'
-      CONDA_REFINE="$(find_named_conda_python rune-refine || true)"
-    fi
-    [ -n "$CONDA_REFINE" ] || fail 'Could not locate rune-refine Python after conda setup.'
-    say 'Installing PyTorch and refinement packages in rune-refine (first run may require a large download)...'
-    "$CONDA_REFINE" -m pip install torch numpy pillow matplotlib || fail 'Refinement dependency installation failed. Check PyTorch support for your OS and Python version.'
-    refine_imports_ok "$CONDA_REFINE" || fail 'PyTorch still cannot import in rune-refine; inspect its package installation.'
-    REFINE_PYTHON="$CONDA_REFINE"
-  fi
-fi
-if [ -n "$REFINE_PYTHON" ]; then
-  export RUNE_REFINEMENT_PYTHON="$REFINE_PYTHON"
-  say "Refinement interpreter: $REFINE_PYTHON"
+  say "Historical refinement interpreter: $RUNE_REFINEMENT_PYTHON"
 fi
 
 if [ "$CHECK_ONLY" -eq 1 ]; then

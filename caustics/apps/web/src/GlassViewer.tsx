@@ -26,6 +26,7 @@ type GlassViewerProps = {
   plateUrl: string
   surfaceUrl: string
   overlay?: ReactNode
+  legacyCollar?: boolean
 }
 
 /**
@@ -33,7 +34,7 @@ type GlassViewerProps = {
  * The meshes exported by our optimizer use millimeters and lie in XY,
  * with the optical relief along Z.
  */
-export default function GlassViewer({ plateUrl, surfaceUrl, overlay }: GlassViewerProps) {
+export default function GlassViewer({ plateUrl, surfaceUrl, overlay, legacyCollar = true }: GlassViewerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const sessionRef = useRef<Session | null>(null)
   const [geometryView, setGeometryView] = useState<GeometryView>('plate')
@@ -138,7 +139,7 @@ export default function GlassViewer({ plateUrl, surfaceUrl, overlay }: GlassView
         if (!response.ok) throw new Error(`Unable to load saved geometry (HTTP ${response.status}).`)
         let data = await response.text()
         if (!active) return
-        if (geometryView === 'plate') {
+        if (geometryView === 'plate' && legacyCollar) {
           // A legacy rim is corrected for visual inspection only; never mutate
           // historical OBJ/STL exports or their numerical/provenance records.
           const surfaceResponse = await fetch(surfaceUrl, { signal: controller.signal })
@@ -240,7 +241,7 @@ export default function GlassViewer({ plateUrl, surfaceUrl, overlay }: GlassView
   // Changing the mesh file creates a fresh camera and GPU scene.
   // Material and relief controls update the loaded scene without refetching.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [meshUrl, surfaceUrl, geometryView])
+  }, [meshUrl, surfaceUrl, geometryView, legacyCollar])
 
   useEffect(() => {
     if (sessionRef.current) sessionRef.current.material.wireframe = displayMode === 'wireframe'

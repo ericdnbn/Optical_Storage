@@ -1,0 +1,6 @@
+Native original archived fixture parity (original stencil):
+61.5% weighted RMS 0.002290482385998291; min analytical 0.2111491323121646; discrete 0.20748583243695443.
+63.5% weighted RMS 0.02075035694877733; min analytical 1.564892659899897e-11; discrete 0.2049542924550315.
+75.5% weighted RMS 0.199861564000237; min analytical 3.380356550231056e-09; discrete 0.20174146128721818.
+Native independent renderer trial32 useful 0.6733491988065321, effective 0.6120147690746458. Trial33 useful 0.6807996881575323, effective 0.6226746020029783.
+API smoke (FastAPI TestClient, actual subprocess): GET / 200; POST create 201; unauthenticated start 403; authorized start 200; worker finished; stage1 committed and effective/optical report returned; projection, NPZ and events GET 200. Browser rendering not tested.

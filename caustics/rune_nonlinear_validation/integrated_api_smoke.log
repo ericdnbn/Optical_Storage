@@ -1,0 +1,8 @@
+Stop requested immediately; worker should finish durable uniform stage or current trial
+Stop + export + status PASS
+OBJ/STL exact top, watertight consistently oriented solid PASS
+Resume + independent render + effective density PASS {'requested_fraction': 0.025, 'effective_fraction': 0.010691642322488837, 'unbounded_effective_fraction': 0.010691642322488837, 'gap_fraction': 0.014308357677511164, 'captured_incident_fraction': 1.0, 'fit_total_variation': 0.03270275098196125, 'fit_relative_l2': 0.9986634908896771, 'normalization': 'captured power; exact solver smoothed/floored target; uniform detector bins', 'useful_power_incident_fraction': 0.8762948899304519, 'raw_correlation': 0.012398755081044117, 'target_tv': 0.12370511006954824, 'gain_fraction': 0.003853134446804173, 'effective_pp_per_hour': 11698.480531208776}
+Native optional sampled ray renderer smoke PASS (10k rays, not full 50M)
+Existing saved target route + DCT PASS
+Existing project run history PASS
+V22.8 configuration validation PASS (not full solve)

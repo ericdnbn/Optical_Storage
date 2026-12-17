@@ -119,6 +119,8 @@ def _forward_impl(triangles,weights,cols,rows,cap):
         if not np.isfinite(projected_area) or projected_area<1e-12:
             return hist,i+1
         xlo,xhi,ylo,yhi=_bbox(tri,cols,rows)
+        if xlo>xhi or ylo>yhi:
+            continue
         if (xhi-xlo+1)*(yhi-ylo+1)>cap:
             return hist,-(i+1)
         for y in range(ylo,yhi+1):
@@ -136,6 +138,8 @@ def _backward_impl(triangles,weights,upstream,cols,rows,cap):
         tri=triangles[i]
         projected_area,dp=_area_and_gradient(tri)
         xlo,xhi,ylo,yhi=_bbox(tri,cols,rows)
+        if xlo>xhi or ylo>yhi:
+            continue
         for y in range(ylo,yhi+1):
             for x in range(xlo,xhi+1):
                 if upstream[y,x]==0.0:

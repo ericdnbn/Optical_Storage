@@ -1,0 +1,9 @@
+  Newton 001/001 starting | interior RMS 3.3410%
+    Linear solve: undamped deflated solver ...
+    Linear solve: corner restore [0, 1, 2, 3] ...
+    corner_constrained_DCT | LSMR 100 iters (code 7) | linear residual 79.349% | ACCEPTED | backtracks 1
+      Linear solve time 6.6s
+  NEWTON 001 COMPLETE | applied RMS 1.749 um | alpha 0.5 | 17.0s
+    Interior RMS 2.94151% | boundary 94.530 um | analytical det 0.20143 | discrete det 0.20445
+    Relief 5.2766 mm | headroom down/up 4.5473/1.9261 mm
+BENCHMARK 17.367174666000096 0.029616000182954186 0.2725785918139545

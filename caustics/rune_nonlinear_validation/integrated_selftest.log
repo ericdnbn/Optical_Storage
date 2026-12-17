@@ -1,0 +1,97 @@
+test_corner (__main__.TestNative.test_corner) ... ok
+test_effective (__main__.TestNative.test_effective) ... ok
+test_faces (__main__.TestNative.test_faces) ... ok
+test_jacobian (__main__.TestNative.test_jacobian) ... ok
+test_mg_adjoint_reuse (__main__.TestNative.test_mg_adjoint_reuse) ... ok
+test_run_and_resume (__main__.TestNative.test_run_and_resume) ... 
+=== TRIAL uniform START | requested 0.000% | increment 0.000 pp | Newton budget 3 ===
+  Newton 001/003 starting | interior RMS 0.0276%
+    Linear solve: undamped deflated solver ...
+    deflated_MG_boundary | LSMR 2 iters (code 1) | linear residual 0.631% | ACCEPTED | backtracks 0
+      Linear solve time 0.0s
+      Multigrid rebuilt | setup/check 0.002s | use 1
+      Inexact forcing btol=0.3
+  NEWTON 001 COMPLETE | applied RMS 112.2 nm | alpha 1 | 0.0s
+    Interior RMS 0.00032% | boundary 0.021 um | analytical det 1.21 | discrete det 1.2099
+    Relief 1.1221 mm | headroom down/up 6.9086/3.7194 mm
+  Numerical checkpoint saved; independent rendering pending.
+  Independent raytrace and effective-density measurement ...
+=== TRIAL start COMPLETE | COMMITTED | equations_converged ===
+  Requested 0.000% | effective 0.000% | gap 0.000 pp | capture 100.000%
+  Useful incident power 49.874% | fit TV 0.576%
+  Accepted Newton updates 1 | next increment 1.000 pp | checkpoint + stage saved | 4.4s
+  Continuation: initial checkpoint evaluated; initial
+  SAFE TO INTERRUPT (committed state durable).
+
+=== TRIAL 1 START | requested 1.000% | increment 1.000 pp | Newton budget 3 ===
+Predictor: implicit_tangent | alpha 1 | numerical RMS 0.0110867 -> 0.000285383
+  Newton 001/003 starting | interior RMS 0.0308%
+    Linear solve: undamped deflated solver ...
+    deflated_MG_boundary | LSMR 1 iters (code 1) | linear residual 10.010% | ACCEPTED | backtracks 0
+      Linear solve time 0.0s
+      Multigrid reused | setup/check 0.000s | use 3
+      Inexact forcing btol=0.3
+  NEWTON 001 COMPLETE | applied RMS 53.51 nm | alpha 1 | 0.0s
+    Interior RMS 0.00286% | boundary 0.172 um | analytical det 1.1748 | discrete det 1.174
+    Relief 1.0802 mm | headroom down/up 6.9373/3.7325 mm
+  Numerical checkpoint saved; independent rendering pending.
+  Independent raytrace and effective-density measurement ...
+=== TRIAL 1 COMPLETE | COMMITTED | equations_converged ===
+  Requested 1.000% | effective 0.760% | gap 0.240 pp | capture 100.000%
+  Useful incident power 50.332% | fit TV 0.630% | effective gain +0.7598 pp
+  Accepted Newton updates 1 | next increment 1.500 pp | checkpoint + stage saved | 0.1s
+  Effective density per hour +33962.5501 pp/h
+  Continuation: continue; grow: inexpensive corrector
+  SAFE TO INTERRUPT (committed state durable).
+
+=== TRIAL 2 START | requested 2.500% | increment 1.500 pp | Newton budget 3 ===
+Predictor: implicit_tangent | alpha 1 | numerical RMS 0.0165048 -> 0.00058845
+  Newton 001/003 starting | interior RMS 0.0636%
+    Linear solve: undamped deflated solver ...
+    deflated_MG_boundary | LSMR 1 iters (code 1) | linear residual 7.868% | ACCEPTED | backtracks 0
+      Linear solve time 0.0s
+      Multigrid rebuilt | setup/check 0.002s | use 1
+      Inexact forcing btol=0.3
+  NEWTON 001 COMPLETE | applied RMS 111.7 nm | alpha 1 | 0.0s
+    Interior RMS 0.00465% | boundary 0.280 um | analytical det 1.1256 | discrete det 1.1237
+    Relief 1.0180 mm | headroom down/up 6.9798/3.7522 mm
+  Numerical checkpoint saved; independent rendering pending.
+  Independent raytrace and effective-density measurement ...
+=== TRIAL 2 COMPLETE | COMMITTED | equations_converged ===
+  Requested 2.500% | effective 2.397% | gap 0.103 pp | capture 100.000%
+  Useful incident power 51.023% | fit TV 0.713% | effective gain +1.6376 pp
+  Accepted Newton updates 1 | next increment 2.000 pp | checkpoint + stage saved | 0.1s
+  Effective density per hour +84807.3855 pp/h
+  Continuation: continue; grow: inexpensive corrector
+  SAFE TO INTERRUPT (committed state durable).
+
+=== TRIAL 3 START | requested 3.000% | increment 0.500 pp | Newton budget 3 ===
+Predictor: implicit_tangent | alpha 1 | numerical RMS 0.00543907 -> 9.93858e-05
+  Newton 001/003 starting | interior RMS 0.0107%
+    Linear solve: undamped deflated solver ...
+    deflated_MG_boundary | LSMR 7 iters (code 2) | linear residual 21.834% | ACCEPTED | backtracks 0
+      Linear solve time 0.0s
+      Multigrid reused | setup/check 0.000s | use 3
+      Inexact forcing btol=0.3
+  NEWTON 001 COMPLETE | applied RMS 14.92 nm | alpha 1 | 0.0s
+    Interior RMS 0.00217% | boundary 0.123 um | analytical det 1.1101 | discrete det 1.1078
+    Relief 0.9976 mm | headroom down/up 6.9937/3.7587 mm
+  Numerical checkpoint saved; independent rendering pending.
+  Independent raytrace and effective-density measurement ...
+=== TRIAL 3 COMPLETE | COMMITTED | equations_converged ===
+  Requested 3.000% | effective 2.939% | gap 0.061 pp | capture 100.000%
+  Useful incident power 51.252% | fit TV 0.743% | effective gain +0.5417 pp
+  Accepted Newton updates 1 | next increment 2.000 pp | checkpoint + stage saved | 0.1s
+  Effective density per hour +31216.4030 pp/h
+  Continuation: continue; grow: inexpensive corrector
+  SAFE TO INTERRUPT (committed state durable).
+
+=== RUN FINISHED | goal_attempted | requested 3.000% ===
+
+=== RUN FINISHED | goal_attempted | requested 3.000% ===
+ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 4.704s
+
+OK

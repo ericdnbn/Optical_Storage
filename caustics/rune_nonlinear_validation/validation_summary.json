@@ -1,0 +1,45 @@
+{
+  "native_trials": [
+    {
+      "case": "native_DCT_20",
+      "seconds": 4.447672810999961,
+      "initial_weighted_rms": 0.008037516543190298,
+      "final_weighted_rms": 0.007299420256637283,
+      "effective_gain_pp": 0.07966908106379345,
+      "useful_power_initial": 0.6733491988065321,
+      "useful_power_final": 0.673772162670083,
+      "peak_rss_bytes": 1259302912
+    },
+    {
+      "case": "native_MG_20",
+      "seconds": 10.520125489000009,
+      "initial_weighted_rms": 0.008037516543190298,
+      "final_weighted_rms": 0.007051099640365509,
+      "effective_gain_pp": 0.12796882370355034,
+      "useful_power_initial": 0.6733491988065321,
+      "useful_power_final": 0.6741037069025736,
+      "peak_rss_bytes": 1632546816
+    },
+    {
+      "case": "native_DCT_tangent",
+      "seconds": 12.109236326000087,
+      "initial_weighted_rms": 0.008037516543190298,
+      "final_weighted_rms": 0.006445390396189871,
+      "effective_gain_pp": 0.15740687197275394,
+      "useful_power_initial": 0.6733491988065321,
+      "useful_power_final": 0.6743087909336978,
+      "peak_rss_bytes": 1719611392
+    },
+    {
+      "case": "native_corner",
+      "seconds": 17.367174666000096,
+      "initial_weighted_rms": 0.0333893179402538,
+      "final_weighted_rms": 0.029616000182954186,
+      "effective_gain_pp": 0.2725785918139545,
+      "useful_power_initial": 0.6807996881575323,
+      "useful_power_final": 0.6823704707133798,
+      "peak_rss_bytes": 1375985664
+    }
+  ],
+  "note": "Native benchmark elapsed includes predictor and Newton corrector, excludes initial/final render and initial setup; short budgets, Linux container, not long continuation or Mac runtime. Older saved benchmark outputs precede added logging, stage export and checkpoint integrity improvements."
+}
